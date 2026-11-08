@@ -1,0 +1,58 @@
+# OrbitCube · 对内维护说明（README.internal）
+
+> 私有仓按治理 §8 私有仓例外**入库备份**（与 §7.1 同理：尽可能上传作备份）。
+> 本文件只写维护者需要的本机口径；对外用法一律看根 `README.md`。
+
+## 1. 定位与台账
+- `delivery=tool`、`distribution=none`、`lifecycle=active`、`visibility=private`、`backup=github-only`、`risk=[]`。
+- 登记位置：`.github/governance/desired-state.json` 与 `REPOSITORY_GUIDELINES.md` §4 Train Case 表；`.github/dependabot.yml` 按 §12.5 走私有仓豁免，已登记在 `GOVERNANCE-EXCLUSIONS.md` §11.1。
+- 平台保护缺口：GitHub Free 对私有仓的 ruleset / 分支保护返回 403，属**平台能力缺口**（ADR-0004）；替代控制为本仓 `.githooks/pre-push`。
+
+## 2. 本地启用钩子
+```bash
+git config core.hooksPath .githooks     # 一次性
+bash .githooks/pre-push origin HEAD     # 手工自测
+```
+钩子只做三件事：拒绝误跟踪 `AGENTS.md` / `local/`（`local/README.internal.md` 除外）、拒绝误跟踪构建产物（`dist/`、`minitool-build/`）、扫描待推送差异里的密钥形态。
+
+## 3. 验收与出图（本机 Chrome，路径按各自环境）
+```bash
+# 28 项断言（结果写 document.title）
+chrome --headless=new --disable-gpu --virtual-time-budget=2000 \
+       --dump-dom "file:///<仓根绝对路径>/index.html?test=1"
+
+# 定点证据帧（导演时间轴纯函数，可重复）
+chrome --headless=new --disable-gpu --hide-scrollbars --window-size=1202,1080 \
+       --screenshot:"<输出>.png" --virtual-time-budget=1500 \
+       "file:///<仓根绝对路径>/index.html?t=13"
+```
+- 视口参数：`?t=<秒>` 演示定点、`?play=<公式>` 可玩转层、`?rd=<环:弧度>` 旋钮反馈、`?tut=<步>` 教程、`?test=1` 自检。
+- 内置浏览器（Qoder in-app Browser）视口不可见时截图会返回 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，改走上面的 headless 路径。
+- headless `--window-size` 的 `innerWidth` 存在下限（实测最小约 512），**320/360 CSS 宽度必须在真机或 DevTools 设备模式复验**。
+
+## 4. 小工具包
+```bash
+python scripts/build_minitool.py 1.1.0        # → minitool-build/ + dist/orbitcube-minitool-1.1.0.zip + 双审计
+python scripts/audit_minitool.py ./minitool-build
+python scripts/audit_minitool.py dist/orbitcube-minitool-1.1.0.zip
+```
+- 本仓自审是**前置自检**，不替代官方 `minitool-zip-builder` 的 `audit_artifact.mjs/.py`（需从小红书上传页下载后跑一次）。
+- 未实测：Chrome 61 内核、真机/模拟器试玩。交付说明必须带这句。
+- `dist/`、`minitool-build/` 为构建产物，不入库（§9）。
+
+## 5. 证据与脱敏
+- `evidence/` 为取证链原物（probe JSON、三层抽帧、30 时刻全分辨率帧、联系表、54 槽位拟合、音轨信号、成品截图、并排对照图、自检回包）。
+- `evidence/probe.json` 的 `format.filename` 已按保守口径脱敏为 `<LOCAL_SOURCE_VIDEO_PATH>`，脱敏脚本 `scripts/redact_probe.py`，说明见 `docs/01` §9。§13 允许文档叙事保留本机路径，此处属主动收敛，不是规则要求。
+- 源视频本体不入库（体积 + 版权），只留派生帧。
+
+## 6. 已知残留与待办
+| 项 | 状态 |
+|---|---|
+| 片尾右图圆族旋转收拢未复刻 | P0 参数级，约 1–2h |
+| 拖尾长度与源中的深色弧段成因 | P0；深色弧段成因未辨清，不强行复刻 |
+| 打乱序列与源逐帧对齐（需反解约 10 步公式） | P1，约 1 天，收益仅影响中间态色分布 |
+| 320/360 CSS 宽度与 Chrome 61 实测 | 待真机/模拟器 |
+| 官方 minitool 审计 + 上传 + 发布 | 属小红书流水线，需所有者授权与登录态 |
+
+## 7. 并发提示
+本仓在 2026-11-08 出现过**另一会话的目录整理**（把 `docs/05–07` 移入 `_archive/执行记录/2026-11/` 并写 `_archive/INDEX.md`）。该 INDEX 声称的本机备份目录 `baseline/orbitcube-docs-backup-20261108/` 经复查**在本机不存在**。接手前先 `git status --short` + `git log --oneline -5`，按治理 §17.5 判定是否有并行 agent，再决定是否动历史。

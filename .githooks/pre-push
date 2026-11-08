@@ -1,0 +1,68 @@
+#!/usr/bin/env sh
+# OrbitCube 本地推送前门禁。
+# 依据：GitHub Free 对私有仓的 ruleset / 分支保护返回 403，服务器侧保护不可用（ADR-0004），
+#       替代控制即本钩子。启用：git config core.hooksPath .githooks
+# 手工自测：bash .githooks/pre-push origin HEAD
+set -u
+
+remote="${1:-origin}"
+rev="${2:-HEAD}"
+fail=0
+
+say_fail() { echo "FAIL  $1" >&2; fail=1; }
+say_ok()   { echo "ok    $1"; }
+
+git rev-parse --verify "$rev" >/dev/null 2>&1 || { echo "FAIL  无法解析 rev: $rev" >&2; exit 1; }
+tracked=$(git ls-tree -r --name-only "$rev")
+
+# 1) 误跟踪：AGENTS.md 家族一律不入库（§7.1）
+bad=$(printf '%s\n' "$tracked" | grep -E '(^|/)AGENTS\.md$' || true)
+[ -n "$bad" ] && say_fail "误跟踪 AGENTS.md（§7.1 一律不入库）: $bad" || say_ok "AGENTS.md 未入库"
+
+# 2) 误跟踪：local/ 容器（本仓唯一已声明例外＝内版说明，私有仓按 §8 入库备份）
+bad=$(printf '%s\n' "$tracked" | grep -E '^local/' | grep -v '^local/README\.internal\.md$' || true)
+[ -n "$bad" ] && say_fail "误跟踪 local/ 内容（§13.1）: $bad" || say_ok "local/ 仅内版说明入库"
+
+# 3) 构建产物不入库（§9）
+bad=$(printf '%s\n' "$tracked" | grep -E '^(dist|minitool-build)/' || true)
+[ -n "$bad" ] && say_fail "构建产物入库（§9）: $bad" || say_ok "构建产物未入库"
+
+# 4) 受限文档目录（契约 v2 禁止入库清单）
+bad=$(printf '%s\n' "$tracked" | grep -E '^docs/(plans|project|_devarchive|agents)/' || true)
+[ -n "$bad" ] && say_fail "受限文档目录入库: $bad" || say_ok "docs/ 无受限子目录"
+
+# 5) 密钥形态（只扫本次 rev 的文本 blob）
+secrets=$(git grep -I -n -E \
+  'ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY' \
+  "$rev" 2>/dev/null || true)
+[ -n "$secrets" ] && say_fail "疑似密钥: $(printf '%s' "$secrets" | head -3 | tr '\n' ' ')" || say_ok "密钥形态零命中"
+
+# 6) 本机绝对路径 / 用户名进入可执行文件与配置（§14 FAIL 级；文档叙事允许）
+hard=$(git grep -I -n -E 'C:\\\\Users|C:/Users|/home/Doro|\bDoro\b' "$rev" -- '*.js' '*.html' '*.py' '*.json' '*.yml' '*.toml' '*.sh' | grep -v 'LOCAL_SOURCE_VIDEO_PATH' || true)
+[ -n "$hard" ] && say_fail "机器特定值进入代码/配置（§14）: $(printf '%s' "$hard" | head -3 | tr '\n' ' ')" || say_ok "代码与配置无本机路径"
+
+# 7) 小红书小工具容器硬规则：index.html 不得含内联脚本体
+if git cat-file -e "$rev:index.html" 2>/dev/null; then
+  if git show "$rev:index.html" | grep -qE '<script[^>]*>[[:space:]]*[^<[:space:]/]'; then
+    say_fail "index.html 出现内联 <script>（容器硬规则，见 docs/10）"
+  else
+    say_ok "index.html 仅经典外部脚本"
+  fi
+fi
+
+# 8) DCO：本次待推送提交必须带 Signed-off-by（§契约）
+if git rev-parse --verify "origin/main" >/dev/null 2>&1; then
+  range="origin/main..$rev"
+else
+  range="$rev"
+fi
+missing=$(git log --no-merges --format='%h' "$range" 2>/dev/null | while read -r c; do
+  git show -s --format='%B' "$c" | grep -q '^Signed-off-by:' || printf '%s ' "$c"
+done)
+[ -n "$missing" ] && say_fail "提交缺 DCO 签名（git commit -s）: $missing" || say_ok "待推送提交均带 Signed-off-by"
+
+if [ "$fail" -ne 0 ]; then
+  echo "pre-push 判定：拒绝推送（remote=$remote）。修完后重跑本脚本；确需绕过请显式说明理由。" >&2
+  exit 1
+fi
+echo "pre-push 判定：PASS（8 项检查）"
