@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OrbitCube</title>
+<style>
+  html,body{margin:0;height:100%;background:#f8f5ec;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #hint{position:fixed;left:0;top:auto;right:0;bottom:14px;text-align:center;
+        font:12px/1.6 -apple-system,"Segoe UI",Arial,sans-serif;
+        color:#a7a195;letter-spacing:.08em;-webkit-user-select:none;user-select:none;pointer-events:none;
+        opacity:0;transition:opacity .3s}
+  #hint.on{opacity:1}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hint"></div>
+<script src="app.js"></script>
+</body>
+</html>

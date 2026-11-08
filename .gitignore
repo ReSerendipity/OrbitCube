@@ -1,0 +1,22 @@
+# 治理与内版说明仅本地保留（仓库治理约定，勿入库）
+AGENTS.md
+AGENTS.*.md
+**/AGENTS.md
+CLAUDE.md
+LOCAL_RULES.md
+*内版*
+**/内版*
+README.internal.md
+docs/README.internal.md
+
+# 构建产物（python scripts/build_minitool.py <ver> 可重建）
+minitool-build/
+dist/
+
+# 运行产物与临时文件
+node_modules/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db
