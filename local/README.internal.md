@@ -6,6 +6,7 @@
 ## 1. 定位与台账
 - `delivery=tool`、`distribution=none`、`lifecycle=active`、`visibility=private`、`backup=github-only`、`risk=[]`。
 - 登记位置：`.github/governance/desired-state.json` 与 `REPOSITORY_GUIDELINES.md` §4 Train Case 表；`.github/dependabot.yml` 按 §12.5 走私有仓豁免，已登记在 `GOVERNANCE-EXCLUSIONS.md` §11.1。
+- 登记出处：`.github` PR **#85**（squash 合并 `8db24b5`，2026-11-08），依据 `ADR-0018`；同批入账的还有 `BookSpine-Wall`、`MirrorDuo`、`dsh-superagent-archive`。台账总数 55 → 59，§4 45 → 49 行。
 - 平台保护缺口：GitHub Free 对私有仓的 ruleset / 分支保护返回 403，属**平台能力缺口**（ADR-0004）；替代控制为本仓 `.githooks/pre-push`。
 
 ## 2. 本地启用钩子
