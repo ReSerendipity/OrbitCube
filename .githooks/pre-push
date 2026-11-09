@@ -38,7 +38,8 @@ secrets=$(git grep -I -n -E \
 [ -n "$secrets" ] && say_fail "疑似密钥: $(printf '%s' "$secrets" | head -3 | tr '\n' ' ')" || say_ok "密钥形态零命中"
 
 # 6) 本机绝对路径 / 用户名进入可执行文件与配置（§14 FAIL 级；文档叙事允许）
-hard=$(git grep -I -n -E 'C:\\\\Users|C:/Users|/home/Doro|\bDoro\b' "$rev" -- '*.js' '*.html' '*.py' '*.json' '*.yml' '*.toml' '*.sh' | grep -v 'LOCAL_SOURCE_VIDEO_PATH' || true)
+# §14 的 FAIL 范围是「可执行文件与配置」；evidence/ 与 _archive/ 属取证与历史叙事数据（§13 允许），不参与本项
+hard=$(git grep -I -n -E 'C:\\\\Users|C:/Users|/home/Doro|\bDoro\b' "$rev" -- '*.js' '*.html' '*.py' '*.json' '*.yml' '*.yaml' '*.toml' '*.sh' ':(exclude)evidence/**' ':(exclude)_archive/**' | grep -v 'LOCAL_SOURCE_VIDEO_PATH' || true)
 [ -n "$hard" ] && say_fail "机器特定值进入代码/配置（§14）: $(printf '%s' "$hard" | head -3 | tr '\n' ' ')" || say_ok "代码与配置无本机路径"
 
 # 7) 小红书小工具容器硬规则：index.html 不得含内联脚本体
