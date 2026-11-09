@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/bin/sh
 # OrbitCube 本地推送前门禁。
 # 依据：GitHub Free 对私有仓的 ruleset / 分支保护返回 403，服务器侧保护不可用（ADR-0004），
 #       替代控制即本钩子。启用：git config core.hooksPath .githooks
