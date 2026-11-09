@@ -7,6 +7,13 @@ set -u
 
 remote="${1:-origin}"
 rev="${2:-HEAD}"
+# git 真实调用 pre-push 时 $2 是 remote URL（不是 rev），本地 sha 从 stdin 的 refs 行取；
+# 手工自测 `bash .githooks/pre-push origin HEAD` 时 stdin 为空，回落到 $2/HEAD。
+if ! git rev-parse --verify "$rev" >/dev/null 2>&1; then
+  refs=$( [ -t 0 ] || cat )
+  rev=$(printf '%s\n' "$refs" | awk 'NF>=2{print $2; exit}')
+  [ -n "$rev" ] || rev=HEAD
+fi
 fail=0
 
 say_fail() { echo "FAIL  $1" >&2; fail=1; }
