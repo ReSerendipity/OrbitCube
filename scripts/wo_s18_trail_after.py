@@ -5,7 +5,8 @@ import json, math, os
 import numpy as np
 import cv2
 
-IMPL_DIR = r"C:/Users/Doro/APP/repository/OrbitCube/evidence/impl"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IMPL_DIR = os.path.join(ROOT, "evidence", "impl")
 OUT_JSON = os.path.join(IMPL_DIR, "wo_s18_trail_metrics_after.json")
 
 # 与 wo_s18_trail_evidence.py 相同的判据
@@ -17,7 +18,7 @@ RINGS = [(872,534,218),(872,534,160),(872,534,104),
 
 
 def load_slot_pts():
-    p = r"C:/Users/Doro/APP/repository/OrbitCube/evidence/wo_s14_evidence.py"
+    p = os.path.join(ROOT, "evidence", "wo_s14_evidence.py")
     ns = {}
     exec(open(p, encoding='utf-8').read(), ns)
     return np.array([q for k in ns['DOT_CENTER'] for q in ns['DOT_CENTER'][k]], np.float32)

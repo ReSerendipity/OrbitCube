@@ -4,14 +4,14 @@ import os, json, subprocess, tempfile
 import numpy as np
 import cv2
 
-ROOT = r"C:\Users\Doro\APP\repository\OrbitCube"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 BOX = (600, 250, 1150, 850)  # 右图区域
 OUT = os.path.join(ROOT, "evidence", "impl")
 os.makedirs(OUT, exist_ok=True)
 
 def shot(t, path):
-    url = "file:///C:/Users/Doro/APP/repository/OrbitCube/index.html?t=" + t.lstrip("t")
+    url = "file:///" + os.path.join(ROOT, "index.html").replace(os.sep, "/") + "?t=" + t.lstrip("t")
     subprocess.run([CHROME, "--headless", "--disable-gpu", "--no-first-run",
                     "--no-default-browser-check", "--disable-extensions",
                     "--window-size=1202,1080", "--virtual-time-budget=6000",

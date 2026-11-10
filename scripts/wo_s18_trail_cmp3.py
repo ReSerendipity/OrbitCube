@@ -5,7 +5,8 @@ import os
 import numpy as np
 import cv2
 
-IMPL = r"C:/Users/Doro/APP/repository/OrbitCube/evidence/impl"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IMPL = os.path.join(ROOT, "evidence", "impl")
 
 # 源帧（已有）
 SRC = {96: "wo_s18_src_f096.png", 100: "wo_s18_src_f100.png",

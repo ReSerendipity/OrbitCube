@@ -32,10 +32,12 @@ import numpy as np
 import cv2
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VID = r"C:\Users\Doro\Downloads\欧柚芷的抖音 - 抖音_3.mp4"
+VID = os.environ.get("LOCAL_SOURCE_VIDEO_PATH")
+if not VID:
+    raise SystemExit("请先设 LOCAL_SOURCE_VIDEO_PATH 指向本地源视频（不入库）")
 OUT = os.path.join(ROOT, "evidence", "impl")
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-URL = "file:///C:/Users/Doro/APP/repository/OrbitCube/index.html?t="
+URL = "file:///" + os.path.join(ROOT, "index.html").replace(os.sep, "/") + "?t="
 FPS = 30.0
 
 # 右图（状态图）区域
