@@ -81,6 +81,14 @@ def main():
     errs, warns = [], []
     if "index.html" not in files:
         errs.append("根目录缺 index.html")
+    allowed = (".html", ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
+               ".woff", ".woff2", ".json")
+    for name in files:
+        if not name.lower().endswith(allowed):
+            errs.append("包内文件类型不在容器允许清单（§2.6）: %s" % name)
+    htmls = [n for n in files if n.lower().endswith(".html")]
+    if len(htmls) != 1:
+        errs.append("入口 .html 必须有且只有一个，实有 %d: %s" % (len(htmls), htmls))
     total = sum(len(v.encode("utf-8")) for v in files.values())
     if total > 2 * 1024 * 1024:
         errs.append("总体积 %d B 超过建议 2 MiB" % total)

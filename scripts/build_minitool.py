@@ -14,8 +14,7 @@ os.makedirs(BUILD)
 os.makedirs(DIST, exist_ok=True)
 for name in ("index.html", "app.js"):
     shutil.copy2(os.path.join(ROOT, name), os.path.join(BUILD, name))
-io.open(os.path.join(BUILD, "README.txt"), "w", encoding="utf-8").write(
-    "OrbitCube minitool %s\n源: ../index.html ../app.js（构建产物，勿直接改这里）\n" % VER)
+# 容器仅允许 .html/.css/.js/图片/字体/.json（官方能力清单 §2.6），包内不放 README.txt 等类型外文件
 
 zp = os.path.join(DIST, "orbitcube-minitool-%s.zip" % VER)
 with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
