@@ -10,9 +10,17 @@ const SLOTS = {
   R: [[956.8,536.9],[934.5,561.2],[908.3,576.0],[960.7,576.3],[932.5,596.3],[902.4,608.1],[965.5,609.4],[933.1,627.8],[898.6,637.9]],
   F: [[782.5,537.1],[805.1,561.1],[831.3,576.2],[770.2,567.3],[796.6,590.1],[825.4,604.6],[773.9,609.3],[806.4,627.6],[840.7,638.0]],
   D: [[869.7,673.8],[895.7,689.2],[928.0,696.5],[843.6,689.2],[869.8,708.1],[902.0,721.2],[811.4,696.5],[837.4,721.0],[869.6,740.0]],
-  L: [[775.4,431.8],[747.1,425.4],[708.6,461.0],[765.6,463.7],[737.7,459.0],[708.8,498.3],[765.8,493.9],[736.8,491.7],[717.3,533.3]],
+  L: [[775.4,431.8],[741.2,442.5],[708.6,461.0],[765.6,463.7],[736.2,476.8],[708.8,498.3],[765.8,493.9],[739.6,508.9],[717.3,533.3]],
   B: [[964.1,432.4],[1000.1,448.5],[1030.9,461.1],[973.7,464.0],[1003.4,482.7],[1030.5,498.4],[973.7,494.1],[998.3,514.7],[1022.4,533.3]]
 };
+/* WO-B10：源右图六簇各沿本簇环向排网格，其 9 点 cell 序与 app 的 SLOTS 索引不一致（R/D/L/B 各差一个二面体置换）。
+ * 下表由 16 个静置态按“同屏位同色”反解得到（每面 0 误差，见 reports/WO-B10-orbitcube-sequence.md）：
+ * 约定 new[σ(i)] = old[i]，σ 写在 label 里；9 个坐标集合不变，纯索引语义修正，须在 SLOT_LIST 之前执行。 */
+for(const f of ['R','D','L','B']){ const a=SLOTS[f], b=a.slice();
+  for(let r=0;r<3;r++)for(let c=0;c<3;c++){
+    const s = f==='R' ? [r,2-c] : f==='L' ? [c,r] : [c,2-r];   /* R:MIRV  L:TRANS  D/B:R90 */
+    b[s[0]*3+s[1]] = a[r*3+c]; }
+  SLOTS[f]=b; }
 const SLOT_LIST = [];
 for(let f=0;f<6;f++){ const arr=SLOTS[FACES[f]]; for(let k=0;k<9;k++) SLOT_LIST.push(arr[k]); }
 const RINGS = [
@@ -23,6 +31,11 @@ const RINGS = [
 const DIAG_C = {x:872,y:534};
 const CUBE_C = {x:300,y:535}, EDGE = 300, GRout = 7, STICK_R = 14;
 const DOT_R = 12, DOT_LW = 4, RING_LW = 4;
+/* 片尾右图圆族旋转收拢（WO-S07）：顶族固定；左右族绕 DIAG_C 逆时针旋转。
+ * 参数拟自 evidence/hi 帧（t17.4 与 t18.0 掩码拟合/差分）：圆族以旋转为主
+ * （约 36°），圆心距基本不变（shrink≈1.0）；"收拢"观感来自圆环交叉图案变化。
+ * 非源视频精确反解；t13–t17 圆心稳定，收拢发生在 flyOut（16.85）→ erase（18.0）。 */
+const TAIL_COLLAPSE = { start:16.85, end:18.0, angle:36*Math.PI/180, shrink:1.0 };
 
 /* ================= 小数学 ================= */
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
@@ -48,6 +61,64 @@ function rr(c2,x,y,w,h,r){ r=Math.min(r,w/2,h/2); c2.moveTo(x+r,y);
 function hopCtrl(a,b){ const mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2; let dx=mx-DIAG_C.x, dy=my-DIAG_C.y;
   const d=Math.hypot(dx,dy)||1, dist=Math.hypot(b[0]-a[0],b[1]-a[1]);
   return [mx+dx/d*dist*0.28, my+dy/d*dist*0.28]; }
+/* WO-S18：环带弧段拖尾参数。half=径向半宽(px)，col=弧段颜色（拟源实测 mean_rgb 均值），
+ * pad=角向外扩(rad)，peak=alpha 峰值，a0/a1=渐显/渐隐端点（pr 归一）。 */
+const TRAIL_ARC = { half:12, col:'rgb(91,109,118)', pad:6*Math.PI/180, peak:1.0, a0:0.0, a1:1.0, opaque:true };
+/* 由 hop 端点的角向区间并集，推导各环带上的弧段（每环取覆盖 hop 角度并集的最小区间）。 */
+function trailArcs(hops){
+  if(!hops || !hops.length) return [];
+  const angs = hops.map(hp => Math.atan2(hp.from[1]-DIAG_C.y, hp.from[0]-DIAG_C.x));
+  /* 以各 hop 起止角均值为主轴，取并集覆盖区间 */
+  const list = hops.map(hp => {
+    const a0 = Math.atan2(hp.from[1]-DIAG_C.y, hp.from[0]-DIAG_C.x);
+    const a1 = Math.atan2(hp.to[1]-DIAG_C.y, hp.to[0]-DIAG_C.x);
+    /* 归一化到 (-π, π]，取短弧方向 */
+    let d = a1 - a0;
+    d = ((d + Math.PI) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI) - Math.PI;
+    return d >= 0 ? [a0, a0 + d] : [a0 + d, a0];
+  });
+  /* 并集：排序后合并重叠区间 */
+  list.sort((p,q) => p[0]-q[0]);
+  const merged = [];
+  for(const seg of list){
+    const last = merged[merged.length-1];
+    if(last && seg[0] <= last[1] + 0.02) last[1] = Math.max(last[1], seg[1]);
+    else merged.push([seg[0], seg[1]]);
+  }
+  const out = [];
+  for(const [a0, a1] of merged){
+    let span = a1 - a0;
+    if(span < 0.05) continue;
+    /* 归一化到 [0, 2π)，保证 a1 > a0（Canvas arc 顺时针绘制）；跨度 ≥ 2π 时画全环 */
+    let s = ((a0 % (2*Math.PI)) + 2*Math.PI) % (2*Math.PI);
+    let e;
+    if(span >= 2*Math.PI - 2*TRAIL_ARC.pad){ s = 0; e = 2*Math.PI; }
+    else { e = s + span; if(e >= 2*Math.PI) e -= 2*Math.PI; if(e <= s) e += 2*Math.PI; }
+    const p0 = (e - s >= 2*Math.PI - 1e-6) ? 0 : ((s - TRAIL_ARC.pad) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI);
+    const p1 = (e - s >= 2*Math.PI - 1e-6) ? 2*Math.PI : p0 + (e - s) + 2*TRAIL_ARC.pad;
+    out.push({ring:RINGS[0], a0:p0, a1:p1});
+  }
+  return out;
+}
+/* alpha 曲线：pr 从 a0 到 peak 渐显，peak 到 a1 渐隐，两端归零。opaque 时直接返回 1（源拖尾不透明）。 */
+function trailAlpha(pr){
+  const {a0, a1, peak, opaque} = TRAIL_ARC;
+  if(pr <= a0 || pr >= a1) return 0;
+  if(opaque) return 1;
+  if(pr < peak) return peak * easeIS((pr-a0)/(peak-a0));
+  return peak * (1 - easeIS((pr-peak)/(a1-peak)));
+}
+/* 片尾圆族旋转收拢：返回 fam（0 顶 / 1 左 / 2 右）在进度 prog 下的族心。
+ * 顶族固定；左右族绕 DIAG_C 整体逆时针旋转并向中心收拢。 */
+function tailFamCenter(fam, prog){
+  const base = {x:RINGS[fam*3].cx, y:RINGS[fam*3].cy};
+  if(fam===0 || prog<=0) return base;
+  const dx = base.x-DIAG_C.x, dy = base.y-DIAG_C.y;
+  const r = Math.hypot(dx,dy), th = Math.atan2(dy,dx);
+  const r2 = r*(1-(1-TAIL_COLLAPSE.shrink)*prog);
+  const th2 = th + TAIL_COLLAPSE.angle*prog;
+  return {x:DIAG_C.x + r2*Math.cos(th2), y:DIAG_C.y + r2*Math.sin(th2)};
+}
 
 /* ================= 魔方状态机 ================= */
 const NORMALS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
@@ -81,8 +152,14 @@ function facelets(st){ const out=new Array(54).fill(null);
 function stickerWorld(st,idx){ for(const c of st) for(const key in c.stickers){ const n=key.split(',').map(Number);
     const wn=round3(mvec(c.o,n)); const f=faceOfNormal(wn); const [r,cc]=cellRC(f,c.p);
     if(FACES.indexOf(f)*9+r*3+cc===idx) return {c, n, wn}; } return null; }
-const SCRAMBLE = ["R","U","R'","U'","F2","L","D'","B","U2","L'"].map(parseMove);
+/* WO-B10：打乱序列由源视频 16 个静置态反解得出（15 步，含 M/E/S 三个中层转）。
+ * 推导见 reports/WO-B10-orbitcube-sequence.md；SCRAMBLE 应用于复原态即源 t2.60 的打乱态 S0。 */
+const SCRAMBLE = ["E'","L","F'","L'","F","E","S'","M","B","R'","B'","R","B","L'","S"].map(parseMove);
 const SOLVE = SCRAMBLE.slice().reverse().map(function(m){ return {ax:m.ax, ly:m.ly, dr:-m.dr, q:m.q, tok:m.tok}; });
+/* WO-B10：源视频 15 步复原的转动窗口（帧号区间 @30fps：[起, 止)，止帧已是下一静置态）。
+ * 由帧级色点位移检测得到（worst>26 连续段），每段误差 ±1 帧；SOLVE[k] 把 S_k 转到 S_{k+1}。 */
+const SOLVE_WIN = [[96,113],[119,132],[142,153],[163,172],[180,192],[197,205],[213,223],[228,236],
+  [243,251],[259,267],[275,284],[292,303],[313,324],[333,347],[359,375]].map(function(p){ return [p[0]/30, p[1]/30]; });
 function baseState(){ const st=makeCubies(); for(const m of SCRAMBLE) applyMove(st,m); return st; }
 function isSolved(fl){ for(let f=0;f<6;f++){ const c=fl[f*9]; for(let i=1;i<9;i++) if(fl[f*9+i]!==c) return false; } return true; }
 function pairHops(before,after){ const src=[], dst=[];
@@ -106,7 +183,7 @@ const BASE_YAW = -Math.PI/4, BASE_PITCH = Math.PI*0.10;
 
 /* ================= 导演时间轴 ================= */
 const T = { cube:0.45, rings:0.75, ringsDur:0.5, ringsStag:0.06, fly:1.15, flyDur:0.7, flyStag:0.010,
-  solve:3.2, turn:0.55, step:0.96, hold:12.85, spin0:13.2, spinDur:2.8, flyOut:16.85, flyOutDur:0.8, flyOutStag:0.010,
+  solve:3.2, hold:12.85, spin0:13.2, spinDur:2.8, flyOut:16.85, flyOutDur:0.8, flyOutStag:0.010,
   erase:18.0, eraseDur:0.3, eraseStag:0.02, fade:18.55, fadeDur:0.5, black:19.1, end:19.7 };
 function demoAt(t){
   const d = { phase:'demo', t, cubeScale:1, cubeAlpha:1, ringProg:new Array(9).fill(1), flyIn:null, flyOut:null,
@@ -115,14 +192,16 @@ function demoAt(t){
   d.cubeAlpha = clamp(t/0.3,0,1) * (1-clamp((t-T.fade)/T.fadeDur,0,1));
   for(let i=0;i<9;i++){ const din=clamp((t-(T.rings+i*T.ringsStag))/T.ringsDur,0,1);
     const dout=clamp((t-(T.erase+i*T.eraseStag))/T.eraseDur,0,1); d.ringProg[i]=din*(1-dout); }
+  d.tailCollapse = easeIO(clamp((t-TAIL_COLLAPSE.start)/(TAIL_COLLAPSE.end-TAIL_COLLAPSE.start),0,1));
   if(t>=T.fly && t<T.fly+T.flyDur+54*T.flyStag) d.flyIn = i => easeIOQ(clamp((t-(T.fly+i*T.flyStag))/T.flyDur,0,1));
   if(t>=T.flyOut && t<T.flyOut+T.flyOutDur+54*T.flyOutStag) d.flyOut = i => easeIOQ(clamp((t-(T.flyOut+i*T.flyOutStag))/T.flyOutDur,0,1));
   d.showDots = t>=T.fly && t<T.flyOut+T.flyOutDur+54*T.flyOutStag;
-  const done = clamp(Math.floor((t-T.solve)/T.step), 0, 10);
+  let done=0; while(done<SOLVE.length && t>=SOLVE_WIN[done][1]) done++;
   const st = baseState(); for(let i=0;i<done;i++) applyMove(st, SOLVE[i]);
   d.state = st; d.moveCount = done;
-  const local = t - T.solve - done*T.step;
-  if(done<10 && local>=0 && local<T.turn){ const mv=SOLVE[done]; const prog=easeIO(local/T.turn);
+  const win = SOLVE_WIN[done];
+  const local = win ? t - win[0] : -1, span = win ? win[1]-win[0] : 0;
+  if(done<SOLVE.length && local>=0 && local<span){ const mv=SOLVE[done]; const prog=easeIO(local/span);
     const before=facelets(st); const after=facelets(applyMove(cloneState(st),mv));
     d.turn={mv, prog, before, after, ...pairHops(before,after)}; d.colors=before;
   } else d.colors = facelets(st);
@@ -183,8 +262,11 @@ function drawDot(ctx,x,y,colKey,alpha,r){ ctx.save(); ctx.globalAlpha=alpha;
 function drawDiagram(ctx, d, view){
   ctx.save();
   ctx.strokeStyle=RING_COL; ctx.lineWidth=RING_LW;
-  for(let i=0;i<9;i++){ const p=d.ringProg[i]; if(p<=0) continue; const r=RINGS[i];
-    ctx.beginPath(); ctx.arc(r.cx,r.cy,r.r,-Math.PI/2,-Math.PI/2+p*Math.PI*2); ctx.stroke(); }
+  const collapse = d.tailCollapse||0;
+  for(let i=0;i<9;i++){ const p=d.ringProg[i]; if(p<=0) continue;
+    const fam = i<3?0 : i<6?1 : 2;
+    const c = tailFamCenter(fam, collapse);
+    ctx.beginPath(); ctx.arc(c.x,c.y,RINGS[i].r,-Math.PI/2,-Math.PI/2+p*Math.PI*2); ctx.stroke(); }
   if(d.ringDrag){ const c=dialGeom(d.ringDrag);
     ctx.save(); ctx.strokeStyle=INK; ctx.lineWidth=6; ctx.lineCap='round';
     ctx.beginPath(); ctx.arc(c.cx,c.cy,c.r,d.ringDrag.a0,d.ringDrag.a0+d.ringDrag.acc, d.ringDrag.acc<0); ctx.stroke();
@@ -230,6 +312,22 @@ function drawDiagram(ctx, d, view){
     drawDot(ctx,s[0],s[1],d.colors[i],1);
   }
   if(d.turn){ const pr=d.turn.prog;
+    /* WO-S18：环带弧段拖尾。源右图在转层窗口内，各环带上出现随进度渐显渐隐的固定弧段色带
+     * （内环近全环、外环部分弧段），与色点 hop 轨迹无关；量化见 evidence/impl/wo_s18_trail_metrics.json。
+     * 参数拟自源帧：弧段角向区间 = 本层 hop 角向扫过区间的并集（外扩 6°），径向 ±12px，
+     * 颜色取实测峰值 rgb(91,109,118)（暗灰，源 f106 mean_rgb），不透明绘制（源拖尾 sat 30~170）。
+     * 注：hop 并集常覆盖全环（源 r218 实测仅 142.9°），故实现为全环近似，长度偏大。 */
+    const arcs = trailArcs(d.turn.hops);
+    if(arcs.length){
+      ctx.save(); ctx.lineCap='round';
+      const a = trailAlpha(pr);
+      for(const arc of arcs){ const ring=arc.ring;
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = TRAIL_ARC.col;
+        ctx.lineWidth = TRAIL_ARC.half*2;
+        ctx.beginPath(); ctx.arc(ring.cx, ring.cy, ring.r, arc.a0, arc.a1); ctx.stroke(); }
+      ctx.restore();
+    }
     for(const hp of d.turn.hops){
       const c=hopCtrl(hp.from,hp.to);
       ctx.save(); ctx.lineCap='round';
