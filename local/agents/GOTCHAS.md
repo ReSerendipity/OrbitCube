@@ -8,3 +8,4 @@
 |---|---|---|---|---|---|
 | 1 | 示例：把「探测不到」写成「缺失即故障」 | 干净检出 / CI 里读本地文件 | 报「文件缺失」，实际是设计上不入库 | 先查 `.gitignore` 与 `git ls-files`，再判定 | YYYY-MM-DD |
 | 2 | 台账被父目录级 ignore 挡住，`!` 反包含写了不生效 | 本仓 `.gitignore` 原为 `（无 local 相关规则，本次新增）`，按 ledger-gate 要求往台账补行后执行 `git add` | `git check-ignore -v` 仍命中 `（无 local 相关规则，本次新增）`，`git add -n` 报 paths are ignored；台账长期只存在于本机，远端无该文件 | 按 ADR-0019 改四段式：`/local/*` → `!/local/agents/` → `/local/agents/*` → `!/local/agents/GOTCHAS.md` → `!/local/agents/REVISION_LOG.md`；验收以 `git add -n` 成功为准，且同目录 `.ledger-baseline.json` 等内部件必须仍被忽略 | 2026-11-12 |
+| 3 | 仓内 pre-push 的「local/ 误跟踪」断言与 ADR-0019 冲突，拒绝放行台账 | 按 ADR-0019 把 local/agents/GOTCHAS.md 与 REVISION_LOG.md 纳入版本控制后推送 | `FAIL 误跟踪 local/ 内容（§13.1）: local/agents/GOTCHAS.md local/agents/REVISION_LOG.md` → 推送被拒 | 该断言第 30 行原本只硬编码 `local/README.internal.md` 一个例外；改为 grep -vE 同时放行两份台账。注意 BookSpine-Wall 与 MirrorDuo 的同款断言之所以没拦，是因为两仓 core.hooksPath 未设置、这个钩子根本没接线——同型改动一并落上，避免将来接线时突然判红 | 2026-11-12 |

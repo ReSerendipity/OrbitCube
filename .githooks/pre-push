@@ -26,9 +26,9 @@ tracked=$(git ls-tree -r --name-only "$rev")
 bad=$(printf '%s\n' "$tracked" | grep -E '(^|/)AGENTS\.md$' || true)
 [ -n "$bad" ] && say_fail "误跟踪 AGENTS.md（§7.1 一律不入库）: $bad" || say_ok "AGENTS.md 未入库"
 
-# 2) 误跟踪：local/ 容器（本仓唯一已声明例外＝内版说明，私有仓按 §8 入库备份）
-bad=$(printf '%s\n' "$tracked" | grep -E '^local/' | grep -v '^local/README\.internal\.md$' || true)
-[ -n "$bad" ] && say_fail "误跟踪 local/ 内容（§13.1）: $bad" || say_ok "local/ 仅内版说明入库"
+# 2) 误跟踪：local/ 容器（例外＝内版说明备份 + 两份自进化台账，ADR-0019 / §13.1 四段式）
+bad=$(printf '%s\n' "$tracked" | grep -E '^local/' | grep -vE '^local/(README\.internal\.md|agents/(GOTCHAS|REVISION_LOG)\.md)$' || true)
+[ -n "$bad" ] && say_fail "误跟踪 local/ 内容（§13.1）: $bad" || say_ok "local/ 仅内版说明与两份台账入库"
 
 # 3) 构建产物不入库（§9）
 bad=$(printf '%s\n' "$tracked" | grep -E '^(dist|minitool-build)/' || true)
