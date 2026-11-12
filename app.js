@@ -1,7 +1,30 @@
 'use strict';
 /* ================= 常量（几何/调色板源自视频实测，见 docs/01 与 evidence/slots_ordered.json） ================= */
 const DW = 1202, DH = 1080;
-const BG = '#f8f5ec', INK = '#2b2b28', RING_COL = '#a7a195', BODY = '#f0f0ee', SEAM = '#c9c9c6';
+/* 主题变量：默认奶油白=源视频实测底色（docs/01），深色主题只换背景/线条/文字，绝不动 COLORS 贴纸色 */
+let BG = '#f8f5ec', INK = '#2b2b28', RING_COL = '#a7a195', BODY = '#f0f0ee', SEAM = '#c9c9c6';
+let CARD = '#fffdf6', CARD2 = '#efe9db', CARD_LINE = '#d8d2c4', TEXT2 = '#4a463f', MUTED = '#6b665c', PANEL = 'rgba(255,253,246,0.96)';
+const THEMES = {
+  light: { bg:'#f8f5ec', ink:'#2b2b28', ring:'#a7a195', body:'#f0f0ee', seam:'#c9c9c6',
+           card:'#fffdf6', card2:'#efe9db', line:'#d8d2c4', text2:'#4a463f', muted:'#6b665c',
+           panel:'rgba(255,253,246,0.96)', field:'#fffdf6', fieldText:'#2b2b28' },
+  dark:  { bg:'#0f181c', ink:'#e9e6dc', ring:'#4b5d66', body:'#26343b', seam:'#3b4d55',
+           card:'#1a252a', card2:'#243139', line:'#3a4a52', text2:'#cdd6d2', muted:'#9fb0b2',
+           panel:'rgba(18,28,33,0.96)', field:'#1b262b', fieldText:'#e8e4d8' }
+};
+/* 工具 HUD 运行时状态。shown=false 用于 ?t/?play/?test 证据帧，确保演示画面本体零 UI */
+const ui = { open:false, tab:0, shown:true, theme:'light', zoom:1, explode:0,
+             toast:'', toastUntil:0, btns:[], slider:null, sliderDrag:false, panel:null, field:null,
+             scroll:0, scrollMax:0, scrollDrag:null, contentStart:0 };
+function applyTheme(name){
+  const t = THEMES[name==='dark'?'dark':'light'];
+  ui.theme = name==='dark'?'dark':'light';
+  BG=t.bg; INK=t.ink; RING_COL=t.ring; BODY=t.body; SEAM=t.seam;
+  CARD=t.card; CARD2=t.card2; CARD_LINE=t.line; TEXT2=t.text2; MUTED=t.muted; PANEL=t.panel;
+  document.body.style.background = BG;
+  if(typeof hint!=='undefined') hint.style.color = MUTED;
+  if(typeof fx!=='undefined'){ fx.style.background=t.field; fx.style.color=t.fieldText; fx.style.borderColor=t.ring; }
+}
 const COLORS = { U:'#f4b943', R:'#ee8331', F:'#346d4d', D:'#fffffd', L:'#db342e', B:'#15448a' };
 const SHADE = { U:1.0, R:1.0, F:0.82, L:0.86, B:0.90, D:0.72 };
 const FACES = ['U','R','F','D','L','B'];
@@ -220,10 +243,14 @@ function drawCube(ctx, d, view){
   const M=viewMat(BASE_YAW+view.yaw, BASE_PITCH+view.pitch), roll=view.roll;
   const scale=d.cubeScale, center=CUBE_C, CELL=EDGE/3, h=CELL/2;
   const extra = d.turn ? rotAxis(d.turn.mv.ax, d.turn.mv.dr*d.turn.mv.q*Math.PI/2*d.turn.prog) : null;
+  const ex = d.explode||0;
   const faces=[];
   for(const c of d.state){ const inLayer = extra && c.p[d.turn.mv.ax]===d.turn.mv.ly;
     const R = inLayer ? extra : ident();
-    const p = mvec(R, c.p.map(v=>v*CELL)); const O = mmul(R, c.o);
+    let p = mvec(R, c.p.map(v=>v*CELL));
+    if(ex>0.001){ const len=Math.hypot(p[0],p[1],p[2])||1; const off=ex*CELL*1.15;
+      p=[p[0]+p[0]/len*off, p[1]+p[1]/len*off, p[2]+p[2]/len*off]; }
+    const O = mmul(R, c.o);
     for(const key in c.stickers){ const n=key.split(',').map(Number); const wn=mvec(O,n);
       const colKey=c.stickers[key]; const [t1,t2]=faceAxes(n);
       const cw = mvec(O, t1), cw2 = mvec(O, t2);
@@ -345,18 +372,30 @@ function drawDiagram(ctx, d, view){
 }
 
 /* ================= 可玩模式 ================= */
-const play = { state: baseState(), queue: [], anim: null, yaw:0, pitch:0, roll:0, moves:0, ringDrag:null, hover:null, lastSource:null };
+const play = { state: baseState(), queue: [], anim: null, yaw:0, pitch:0, roll:0, moves:0, ringDrag:null, hover:null, lastSource:null,
+  history:[], scramble:[], scrambleText:'', batch:null, tStart:0, tElapsed:0, tRunning:false };
+function elapsedSec(){ return play.tRunning ? play.tElapsed+(performance.now()-play.tStart)/1000 : play.tElapsed; }
+function startTimer(){ if(play.tRunning) return; play.tElapsed=0; play.tStart=performance.now(); play.tRunning=true; }
+function stopTimer(){ play.tElapsed=elapsedSec(); play.tRunning=false; }
+function resetTimer(){ play.tElapsed=0; play.tStart=0; play.tRunning=false; }
 function playAt(dt){
   if(!play.anim && play.queue.length){ const mv=play.queue.shift();
     const before=facelets(play.state); const after=facelets(applyMove(cloneState(play.state),mv));
     play.anim={mv, prog:0, before, after, ...pairHops(before,after)}; }
-  if(play.anim){ play.anim.prog += dt/0.3;
-    if(play.anim.prog>=1){ applyMove(play.state, play.anim.mv); play.moves++; play.anim=null; } }
+  if(play.anim){ play.anim.prog += dt/(play.batch?0.10:0.3);
+    if(play.anim.prog>=1){ applyMove(play.state, play.anim.mv); if(!play.batch) play.moves++; play.anim=null;
+      if(!play.batch && play.tRunning && isSolved(facelets(play.state))){ stopTimer();
+        play.history=[]; play.scramble=[]; play.scrambleText='';
+        showToast('已还原 · '+play.moves+' 步 · '+play.tElapsed.toFixed(2)+'s'); } } }
+  if(play.batch && !play.anim && !play.queue.length){ const b=play.batch; play.batch=null;
+    if(b==='scramble') startTimer();
+    else if(b==='solve'){ stopTimer(); play.history=[]; showToast('已自动复原 · 可继续练习'); } }
   const st=play.state; const colors=play.anim?play.anim.before:facelets(st);
   return { phase:'PLAY', state:st, colors, turn:play.anim?{mv:play.anim.mv, prog:easeIO(clamp(play.anim.prog,0,1)), before:play.anim.before, after:play.anim.after, hops:play.anim.hops, left:play.anim.left, arrived:play.anim.arrived}:null,
     cubeScale:1, cubeAlpha:1, ringProg:new Array(9).fill(1), flyIn:null, flyOut:null, showDots:true,
     spin:{yaw:play.yaw,pitch:play.pitch,roll:play.roll}, moveCount:play.moves, solvedNow:isSolved(colors), black:false,
-    ringDrag:play.ringDrag, hover:play.hover, labels:true };
+    ringDrag:play.ringDrag, hover:play.hover, labels:true, explode:ui.explode,
+    timer:elapsedSec(), solved:isSolved(facelets(st)), historyLen:play.history.length };
 }
 
 /* ================= BGM（纯 WebAudio 合成，默认关） ================= */
@@ -379,16 +418,18 @@ function bgmTick(){ const ctx=bgm.ctx; const CH=[0,5,9,7]; const SCALE=[0,3,5,7,
     bgm.next+=0.25; bgm.step++; } }
 
 /* ================= 主循环 / 输入 ================= */
-const cv=document.getElementById('cv'), ctx=cv.getContext('2d'), hint=document.getElementById('hint');
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d'), hint=document.getElementById('hint'), fx=document.getElementById('fx');
 let mode='demo', t0=performance.now(), seekT=null, last=performance.now(), hintHidden=false, dpr=1, scl=1, ox=0, oy=0;
-const qpT = new URLSearchParams(location.search).get('t');
+const QP = new URLSearchParams(location.search);
+const qpT = QP.get('t');
 if(qpT!==null && !isNaN(parseFloat(qpT))) seekT = parseFloat(qpT);
-const qpPlay = new URLSearchParams(location.search).get('play');
-const qpRd = new URLSearchParams(location.search).get('rd');
-const qpTut = new URLSearchParams(location.search).get('tut');
+const qpPlay = QP.get('play');
+const qpRd = QP.get('rd');
+const qpTut = QP.get('tut');
 function resize(){ dpr=window.devicePixelRatio||1; cv.width=innerWidth*dpr; cv.height=innerHeight*dpr;
   L = (innerWidth/innerHeight >= 1.02) ? LAYOUT.wide : LAYOUT.tall;
-  scl=Math.min(innerWidth/L.w, innerHeight/L.h); ox=(innerWidth-L.w*scl)/2; oy=(innerHeight-L.h*scl)/2; }
+  scl=Math.min(innerWidth/L.w, innerHeight/L.h); ox=(innerWidth-L.w*scl)/2; oy=(innerHeight-L.h*scl)/2;
+  L.cube.s=ui.zoom; }
 const LAYOUT = {
   wide: { w:DW, h:DH, cube:{tx:CUBE_C.x, ty:CUBE_C.y, s:1}, diag:{tx:DIAG_C.x, ty:DIAG_C.y, s:1} },
   tall: { w:560, h:1160, cube:{tx:280, ty:300, s:1}, diag:{tx:280, ty:810, s:0.92} }
@@ -408,29 +449,37 @@ function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now;
       hint.textContent = `演示 · ${PH[d.phase]||d.phase} · 剩 ${Math.max(0,T.end-t).toFixed(1)}s · 拖动魔方或右图即接管 · 空格可玩 · H 隐藏`;
       hint.classList.toggle('on', !hintHidden); } }
   else d=playAt(dt);
+  if(mode==='play'&&ui.shown) hint.classList.toggle('on', !hintHidden && !tut.active && !ui.open);
   ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle = d.black?'#000':BG; ctx.fillRect(0,0,cv.width,cv.height);
   if(!d.black){ ctx.setTransform(dpr*scl,0,0,dpr*scl,dpr*ox,dpr*oy);
     withPart(ctx,'cube', function(){ drawCube(ctx,d,d.spin); });
     withPart(ctx,'diag', function(){ drawDiagram(ctx,d,d.spin); });
-    if(tut.active){ tutTick(); drawTutorial(ctx); } }
+    if(tut.active){ tutTick(); drawTutorial(ctx); }
+    else if(mode==='play'&&ui.shown) drawHUD(ctx,d); }
+  syncField();
   requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
-function setHint(){ if(mode==='play') hint.textContent = '左：拖层/点击面 · 右：拧色团=转面、拖灰环=中层 · 空白拖拽视角 · 键盘 U D L R F B M E S +Shift · 空格演示 · T 教程 · A 音乐 · H 隐藏';
+function setHint(){ if(mode==='play') hint.textContent = '左：拖层/点击面 · 右：拧色团=转面、拖灰环=中层 · 空白拖拽视角 · 键盘 U D L R F B M E S +Shift · P 工具 · Z 撤销 · 空格演示 · T 教程 · A 音乐 · H 隐藏';
   hint.classList.toggle('on', !hintHidden && mode==='play' && !tut.active); }
 setHint();
 addEventListener('keydown', e => {
+  if(document.activeElement===fx){ if(e.key==='Enter'){ runFormula(); fx.blur(); } else if(e.key==='Escape'){ fx.blur(); } return; }
   if(e.key==='t'||e.key==='T'){ if(tut.active) tutClose(); else tutOpen(0); return; }
   if(e.key==='Escape'&&tut.active){ tutClose(); return; }
   if(e.code==='Space'){ e.preventDefault();
     if(mode==='demo') enterPlay(); else { mode='demo'; play.ringDrag=null; t0=performance.now(); setHint(); } return; }
   if(e.key==='a'||e.key==='A'){ bgmToggle(); return; }
   if(e.key==='h'||e.key==='H'){ hintHidden=!hintHidden; setHint(); return; }
+  if(e.key==='p'||e.key==='P'){ if(mode==='play'){ ui.open=!ui.open; showToast(ui.open?'工具面板已展开':'工具面板已收起'); } return; }
+  if(e.key==='z'||e.key==='Z'){ if(mode==='play') undoMove(); return; }
   if(mode!=='play') return;
   const k=e.key.toUpperCase();
-  if(MOVES[k] && play.queue.length<8){ play.queue.push(parseMove(k+(e.shiftKey?"'":''))); play.lastSource='key'; }
+  if(MOVES[k]) queueMove(parseMove(k+(e.shiftKey?"'":'')),'key');
 });
 function enterPlay(withTut){ play.state=cloneState(demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end).state);
-  play.anim=null; play.queue=[]; play.ringDrag=null; mode='play'; setHint();
+  play.anim=null; play.queue=[]; play.ringDrag=null; play.batch=null; play.moves=0;
+  play.history=[]; play.scramble=[]; play.scrambleText=''; resetTimer();
+  mode='play'; setHint();
   if(withTut!==false && !tut.seen && qpT===null){ tutOpen(0); } }
 function designPt(e){ return [(e.clientX-ox)/scl, (e.clientY-oy)/scl]; }
 function cross(a,b){ return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
@@ -470,6 +519,8 @@ function pickCluster(x,y){ for(let f=0;f<6;f++) if(Math.hypot(x-CLUSTERS[f][0], 
 cv.addEventListener('pointerdown', e => { const p=designPt(e); const dp=partInv('diag',p[0],p[1]), cp=partInv('cube',p[0],p[1]);
   if(tut.active){ const id=tutHit(p[0],p[1]);
     if(id==='skip'||id==='next'||id==='prev'){ if(id==='skip') tutClose(); else if(id==='next') tutNext(); else tutGo(tut.step-1); return; } }
+  /* HUD 命中优先：面板/状态条内的手势不穿透到魔方，避免竞品「在下半屏滑动误转层」的问题 */
+  if(mode==='play'&&ui.shown&&uiHitLayer(p[0],p[1])) return;
   if(mode==='demo') enterPlay();
   const fi=pickCluster(dp[0],dp[1]); const ri=fi<0?pickRing(dp[0],dp[1]):-1;
   if(fi>=0||ri>=0){ const g = fi>=0?{kind:'face',i:fi}:{kind:'ring',i:ri}; const c=dialGeom(g);
@@ -481,6 +532,8 @@ cv.addEventListener('pointerdown', e => { const p=designPt(e); const dp=partInv(
                : {kind:'view', x:e.clientX, y:e.clientY}; }
   try{ cv.setPointerCapture(e.pointerId); }catch(_){ } });
 cv.addEventListener('pointermove', e => { const p=designPt(e); const dp=partInv('diag',p[0],p[1]), cp=partInv('cube',p[0],p[1]);
+  if(ui.sliderDrag){ setExplodeAt(p[0]); return; }
+  if(ui.scrollDrag){ ui.scroll=clamp(ui.scrollDrag.base-(p[1]-ui.scrollDrag.y),0,ui.scrollMax||0); return; }
   if(!drag){ if(mode==='play'){ const fi=pickCluster(dp[0],dp[1]); const ri=fi<0?pickRing(dp[0],dp[1]):-1;
       play.hover = fi>=0?{kind:'face',i:fi}: ri>=0?{kind:'ring',i:ri}: null;
       cv.style.cursor = (play.hover||pickFace(cp[0],cp[1])) ? 'grab':'default'; }
@@ -491,16 +544,21 @@ cv.addEventListener('pointermove', e => { const p=designPt(e); const dp=partInv(
     const a=Math.atan2(dp[1]-c.cy,dp[0]-c.cx); drag.acc+=wrapAng(a-drag.last); drag.last=a;
     play.ringDrag={kind:drag.dial.kind, i:drag.dial.i, a0:drag.a0, acc:drag.acc}; }
   else if(drag.kind==='cube'&&!drag.done&&Math.hypot(dx,dy)>6){
-    const mv=dragMove(drag.hit, dx, dy); if(mv&&play.queue.length<8){ play.queue.push(mv); play.lastSource='cube'; } drag.done=true; }
+    const mv=dragMove(drag.hit, dx, dy); if(mv) queueMove(mv,'cube'); drag.done=true; }
   drag.x=e.clientX; drag.y=e.clientY; });
-cv.addEventListener('pointerup', e => { if(!drag) return;
-  if(drag.kind==='dial'){ if(Math.abs(drag.acc)>Math.PI/8 && play.queue.length<8){
+cv.addEventListener('pointerup', e => { if(ui.sliderDrag){ ui.sliderDrag=false; return; }
+  if(ui.scrollDrag){ ui.scrollDrag=false; return; } if(!drag) return;
+  if(drag.kind==='dial'){ if(Math.abs(drag.acc)>Math.PI/8){
       const tok = drag.dial.kind==='face'? FACES[drag.dial.i] : RING_MOVE[drag.dial.i];
-      const mv=parseMove(tok); if(drag.acc<0) mv.dr=-mv.dr; play.queue.push(mv);
-      play.lastSource = drag.dial.kind; }
+      const mv=parseMove(tok); if(drag.acc<0) mv.dr=-mv.dr; queueMove(mv,drag.dial.kind); }
     play.ringDrag=null; }
-  else if(drag.kind==='cube'&&!drag.done&&play.queue.length<8){ play.queue.push(parseMove(faceOfNormal(drag.hit.n))); play.lastSource='cube'; }
+  else if(drag.kind==='cube'&&!drag.done){ queueMove(parseMove(faceOfNormal(drag.hit.n)),'cube'); }
   drag=null; });
+cv.addEventListener('wheel', function(e){ if(mode!=='play'||!ui.shown) return; e.preventDefault();
+  const wx=(e.clientX-ox)/scl, wy=(e.clientY-oy)/scl, p=ui.panel;
+  if(ui.open&&ui.scrollMax>0&&p&&wx>=p.x&&wx<=p.x+p.w&&wy>=p.y&&wy<=p.y+p.h)
+    ui.scroll=clamp(ui.scroll+(e.deltaY>0?40:-40),0,ui.scrollMax);
+  else setZoom(ui.zoom+(e.deltaY<0?0.08:-0.08)); }, {passive:false});
 
 /* ================= 教程（canvas 绘制，无 DOM/内联事件） ================= */
 const TUT = [
@@ -580,6 +638,285 @@ function drawTutorial(c2){ const s=TUT[tut.step]; tut.btns=[];
 function tutHit(x,y){ for(const b of tut.btns)
   if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h) return b.id; return null; }
 
+/* ================= 工具 HUD（canvas 绘制 + 单个 DOM 输入框，容器仍只有两个文件） ================= */
+const TURN_KEYS = ['U',"U'",'D',"D'",'L',"L'",'R',"R'",'F',"F'",'B',"B'"];
+const MID_KEYS  = ['M',"M'",'E',"E'",'S',"S'"];
+const LIB = [
+  {name:'Sexy Move（右手法）', seq:"R U R' U'"},
+  {name:'Sune（OLL 顶层翻色）', seq:"R U R' U R U2 R'"},
+  {name:'T-Perm（PLL 顶层换位）', seq:"R U R' U' R' F R2 U' R' U' R U R' F'"},
+  {name:'六次 Sexy 回原（自检用）', seq:"R U R' U' R U R' U' R U R' U' R U R' U' R U R' U' R U R' U'"},
+  {name:'中层三连（本作特有）', seq:'M E S'}
+];
+const NOTATION = [
+  'U 上 / D 下 / L 左 / R 右 / F 前 / B 后',
+  'M E S = 三个中层（随 L / D / F 方向）',
+  "' = 逆时针，2 = 转 180°，空格分隔多步",
+  '右图：拧色团 = 转该面，拖灰环 = 转对应层'
+];
+function showToast(msg){ ui.toast=msg; ui.toastUntil=performance.now()+2200; }
+function guardExplode(){ if(ui.explode>0.01){ showToast('爆炸状态下请先合体'); return true; } return false; }
+function moveToken(mv){ let key=null;
+  for(const k in MOVES){ if(MOVES[k].ax===mv.ax&&MOVES[k].ly===mv.ly){ key=k; break; } }
+  if(key===null) return null;
+  if(mv.q===2) return key+'2';
+  return mv.dr===-MOVES[key].dr ? key+"'" : key; }
+function inverseToken(tok){ return tok.indexOf('2')>=0 ? tok : (tok.indexOf("'")>=0 ? tok.charAt(0) : tok+"'"); }
+function queueMove(mv,src){
+  if(!mv) return false;
+  if(guardExplode()) return false;
+  if(play.batch) return false;
+  if(play.queue.length>=64){ showToast('操作太快，稍候'); return false; }
+  play.queue.push(mv); play.lastSource=src||'ui';
+  const tok=moveToken(mv); if(tok) play.history.push(tok);
+  if(!play.tRunning && play.tElapsed===0) startTimer();
+  return true; }
+function randomScramble(n){ const faces=['U','D','L','R','F','B'], suf=['',"'",'2'], out=[];
+  let lastAxis=-1;
+  for(let i=0;i<n;i++){ let f,ax;
+    do { f=faces[(Math.random()*6)|0]; ax=(f==='U'||f==='D')?1:(f==='L'||f==='R')?0:2; } while(ax===lastAxis);
+    lastAxis=ax; out.push(f+suf[(Math.random()*3)|0]); }
+  return out; }
+function doScramble(){ if(guardExplode()) return;
+  const toks=randomScramble(20);
+  play.state=makeCubies(); play.anim=null; play.queue=toks.map(parseMove);
+  play.history=[]; play.scramble=toks.slice(); play.scrambleText=toks.join(' ');
+  play.moves=0; resetTimer(); play.batch='scramble';
+  showToast('已打乱 · 20 步 · 可点「还原」自动复原'); }
+function doReset(){ if(guardExplode()) return;
+  const st=makeCubies(); for(let i=0;i<play.scramble.length;i++) applyMove(st,parseMove(play.scramble[i]));
+  play.state=st; play.anim=null; play.queue=[]; play.batch=null; play.history=[];
+  play.moves=0; resetTimer(); showToast(play.scramble.length?'已回到本局打乱起点':'已回到复原态'); }
+function toSolved(){ if(guardExplode()) return;
+  play.state=makeCubies(); play.anim=null; play.queue=[]; play.batch=null;
+  play.history=[]; play.scramble=[]; play.scrambleText=''; play.moves=0; resetTimer();
+  showToast('已复原 · 可点「打乱」开始新一局'); }
+function doSolve(){ if(guardExplode()||play.batch||play.anim) return;
+  /* 复原 = 回放「打乱 + 用户全部操作」的逆序；无打乱记录（从演示接管）时直接复位，不谎称求解 */
+  if(!play.scramble.length){ toSolved(); showToast('已复原 · 本局无打乱记录'); return; }
+  const all=play.scramble.concat(play.history), seq=[];
+  for(let i=all.length-1;i>=0;i--) seq.push(parseMove(inverseToken(all[i])));
+  play.queue=seq; play.batch='solve'; showToast('正在自动复原 · '+seq.length+' 步'); }
+function undoMove(){ if(guardExplode()||play.batch) return;
+  if(!play.history.length){ showToast('没有可撤销的操作'); return; }
+  const tok=play.history.pop(), inv=inverseToken(tok);
+  play.history.push(inv); play.queue.push(parseMove(inv));
+  play.moves=Math.max(0,play.moves-1); play.lastSource='undo'; showToast('撤销 '+tok); }
+function runFormula(){ const raw=fx.value.replace(/^\s+|\s+$/g,'');
+  if(!raw){ showToast('请先输入公式'); return; }
+  if(guardExplode()||play.batch) return;
+  const toks=raw.split(/[\s,]+/), norm=[];
+  for(let i=0;i<toks.length;i++){
+    const t=toks[i].replace(/\u2019/g,"'");
+    if(!/^[UDLRFBMES](2|')?$/.test(t)){ showToast('无法识别记号：'+t); return; }
+    norm.push(t); }
+  for(let i=0;i<norm.length;i++) queueMove(parseMove(norm[i]),'formula');
+  showToast('执行 '+norm.length+' 步公式'); }
+function setZoom(v){ ui.zoom=clamp(v,0.6,1.7); L.cube.s=ui.zoom; }
+function resetView(){ play.yaw=0; play.pitch=0; play.roll=0; setZoom(1); showToast('视角已重置'); }
+function setViewFront(){ play.yaw=-BASE_YAW; play.pitch=-BASE_PITCH; play.roll=0; showToast('已切到正面视角'); }
+function setExplodeAt(x){ if(!ui.slider) return; const s=ui.slider; ui.explode=clamp((x-s.x)/s.w,0,1); }
+function syncField(){
+  const vis = mode==='play'&&ui.shown&&ui.open&&ui.tab===1&&!tut.active&&ui.field;
+  if(!vis){ if(fx.style.display!=='none') fx.style.display='none'; return; }
+  const f=ui.field, topD=f.y-(ui.scroll||0), p=ui.panel;
+  if(p&&(topD<p.y+52||topD+f.h>p.y+p.h)){ fx.style.display='none'; return; }
+  fx.style.display='block';
+  fx.style.left=(ox+f.x*scl)+'px'; fx.style.top=(oy+topD*scl)+'px';
+  fx.style.width=(f.w*scl)+'px'; fx.style.height=(f.h*scl)+'px';
+  fx.style.fontSize=(15*clamp(scl,0.7,1.2))+'px'; }
+function uiText(c2,s,x,y,size,col,align){ c2.font='600 '+size+'px sans-serif'; c2.fillStyle=col||TEXT2;
+  c2.textAlign=align||'left'; c2.fillText(s,x,y); c2.textAlign='left'; }
+function uiBtn(c2,id,label,x,y,w,h,opt){
+  const o=opt||{}; const on=!!o.on;
+  ui.btns.push({id:id, arg:o.arg!==undefined?o.arg:null, x:x,y:y,w:w,h:h});
+  c2.beginPath(); rr(c2,x,y,w,h,9);
+  c2.fillStyle=on?INK:(o.fill||CARD2); c2.fill();
+  c2.lineWidth=1.5; c2.strokeStyle=on?INK:CARD_LINE; c2.stroke();
+  c2.fillStyle=on?CARD:TEXT2; c2.font='600 15px sans-serif';
+  c2.textAlign='center'; c2.textBaseline='middle'; c2.fillText(label,x+w/2,y+h/2+1);
+  c2.textAlign='left'; c2.textBaseline='alphabetic'; }
+function uiChip(c2,label,x,y,w,h,col){
+  c2.beginPath(); rr(c2,x,y,w,h,16); c2.fillStyle=CARD2; c2.fill();
+  c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+  c2.fillStyle=col; c2.font='700 15px sans-serif'; c2.textAlign='center'; c2.textBaseline='middle';
+  c2.fillText(label,x+w/2,y+h/2+1); c2.textAlign='left'; c2.textBaseline='alphabetic'; }
+function wrapText(c2,s,x,y,maxW,lh,maxLines){
+  c2.font='600 13px sans-serif'; c2.fillStyle=TEXT2; c2.textAlign='left';
+  let line='',n=1;
+  for(let i=0;i<s.length;i++){ const test=line+s.charAt(i);
+    if(c2.measureText(test).width>maxW && line){ c2.fillText(line,x,y); y+=lh; n++; line=s.charAt(i); if(n>maxLines) return; }
+    else line=test; }
+  if(line) c2.fillText(line,x,y); }
+/* 公式按 token 换行、双空格分隔：避免 13px 下空格被压没、token 被拆断 */
+function wrapWords(c2,s,x,y,maxW,lh,maxLines){
+  c2.font='600 14px sans-serif'; c2.fillStyle=TEXT2; c2.textAlign='left';
+  const words=s.split(' '); let line='',n=1;
+  for(let i=0;i<words.length;i++){ const test=line?line+'  '+words[i]:words[i];
+    if(c2.measureText(test).width>maxW && line){ c2.fillText(line,x,y); y+=lh; n++; line=words[i]; if(n>maxLines) return; }
+    else line=test; }
+  if(line) c2.fillText(line,x,y); }
+function drawTabOps(c2,x,y,w){
+  let yy=y+14;
+  const bw=(w-24)/4, bh=42;
+  const main=[['scramble','打乱'],['reset','复位'],['solve','还原'],['view','视角']];
+  for(let i=0;i<4;i++) uiBtn(c2,main[i][0],main[i][1],x+i*(bw+8),yy,bw,bh,{});
+  yy+=bh+10;
+  const bw2=(w-16)/3;
+  const more=[['undo','撤销 Z'],['solved','复原'],['theme','主题']];
+  for(let i=0;i<3;i++) uiBtn(c2,more[i][0],more[i][1],x+i*(bw2+8),yy,bw2,bh,{});
+  yy+=bh+26;
+  uiText(c2,'层转动（点击 = 转 90°，带撇 = 逆向）',x,yy,14,MUTED); yy+=12;
+  const kw=(w-24)/4,kh=46;
+  for(let i=0;i<12;i++){ const tok=TURN_KEYS[i];
+    uiBtn(c2,'turn',tok+'  '+(tok.indexOf("'")>=0?'逆':'正'),x+(i%4)*(kw+8),yy+Math.floor(i/4)*(kh+8),kw,kh,{arg:tok}); }
+  yy+=3*(kh+8)+20;
+  uiText(c2,'中层（本作特有：M / E / S）',x,yy,14,MUTED); yy+=12;
+  const mw=(w-16)/3;
+  for(let i=0;i<6;i++) uiBtn(c2,'turn',MID_KEYS[i],x+(i%3)*(mw+8),yy+Math.floor(i/3)*(kh+8),mw,kh,{arg:MID_KEYS[i]});
+  yy+=2*(kh+8)+18;
+  uiText(c2,'打乱公式',x,yy,14,MUTED); yy+=8;
+  c2.beginPath(); rr(c2,x,yy,w,58,8); c2.fillStyle=CARD2; c2.fill();
+  c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+  wrapWords(c2,play.scrambleText||'点击「打乱」生成 20 步随机公式',x+12,yy+24,w-24,20,2); }
+function drawTabFormula(c2,x,y,w){
+  let yy=y+14, fh=44;
+  ui.field={x:x,y:yy,w:w-170,h:fh};
+  c2.beginPath(); rr(c2,x,yy,w-170,fh,8); c2.fillStyle=CARD2; c2.fill();
+  c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+  uiBtn(c2,'run','执行',x+w-160,yy,76,fh,{on:true});
+  uiBtn(c2,'clear','清空',x+w-78,yy,76,fh,{});
+  yy+=fh+18;
+  wrapText(c2,"支持 U D L R F B M E S / 撇号 / 2，例如 R U R' U' F2",x,yy,w,18,2); yy+=44;
+  uiText(c2,'打乱公式',x,yy,14,MUTED);
+  uiBtn(c2,'reuse','重用',x+w-80,yy-18,76,28,{}); yy+=8;
+  c2.beginPath(); rr(c2,x,yy,w,62,8); c2.fillStyle=CARD2; c2.fill();
+  c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+  wrapWords(c2,play.scrambleText||'（暂无，点「打乱」生成）',x+12,yy+24,w-24,20,3); yy+=78;
+  uiText(c2,'常用公式库（点击即执行）',x,yy,14,MUTED); yy+=12;
+  for(let i=0;i<LIB.length;i++){
+    c2.beginPath(); rr(c2,x,yy,w,54,9); c2.fillStyle=CARD2; c2.fill();
+    c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+    ui.btns.push({id:'lib',arg:i,x:x,y:yy,w:w,h:54});
+    uiText(c2,LIB[i].name,x+12,yy+22,14,TEXT2);
+    const sq=LIB[i].seq.split(' ').join('  ');
+    uiText(c2,sq.length>52?sq.slice(0,52)+'…':sq,x+12,yy+42,12,MUTED); yy+=60; }
+  yy+=12;
+  uiText(c2,'记号说明',x,yy,14,MUTED); yy+=20;
+  for(let i=0;i<NOTATION.length;i++){ uiText(c2,'· '+NOTATION[i],x+6,yy,13,TEXT2); yy+=20; } }
+function drawTabView(c2,x,y,w){
+  let yy=y+14;
+  uiText(c2,'外观',x,yy,14,MUTED); yy+=12;
+  const tw=(w-16)/3;
+  uiBtn(c2,'themeLight','浅色',x,yy,tw,40,{on:ui.theme==='light'});
+  uiBtn(c2,'themeDark','深色',x+tw+8,yy,tw,40,{on:ui.theme==='dark'});
+  uiBtn(c2,'bgm',bgm.on?'音乐 开':'音乐 关',x+2*(tw+8),yy,tw,40,{on:bgm.on});
+  yy+=60;
+  uiText(c2,'缩放（滚轮或按钮）',x,yy,14,MUTED); yy+=12;
+  uiBtn(c2,'zoomOut','－',x,yy,60,40,{});
+  uiText(c2,(ui.zoom*100).toFixed(0)+'%',x+80,yy+26,16,TEXT2);
+  uiBtn(c2,'zoomIn','＋',x+160,yy,60,40,{});
+  uiBtn(c2,'zoomReset','重置',x+232,yy,80,40,{});
+  yy+=62;
+  uiText(c2,'视角',x,yy,14,MUTED); yy+=12;
+  const vw=(w-8)/2;
+  uiBtn(c2,'view','默认等轴',x,yy,vw,40,{});
+  uiBtn(c2,'viewFront','正面',x+vw+8,yy,vw,40,{});
+  yy+=62;
+  uiText(c2,'爆炸图拆解（26 块径向展开）',x,yy,14,MUTED); yy+=12;
+  uiBtn(c2,'explode',ui.explode>0.01?'合体':'展开',x,yy,80,38,{});
+  const sx=x+92,sw=w-92-56;
+  c2.beginPath(); rr(c2,sx,yy+16,sw,6,3); c2.fillStyle=CARD_LINE; c2.fill();
+  c2.beginPath(); rr(c2,sx,yy+16,sw*ui.explode,6,3); c2.fillStyle='#3f9d6d'; c2.fill();
+  c2.beginPath(); c2.arc(sx+sw*ui.explode,yy+19,10,0,Math.PI*2); c2.fillStyle=INK; c2.fill();
+  ui.slider={x:sx,y:yy-6,w:sw,h:44};
+  uiText(c2,(ui.explode*100).toFixed(0)+'%',x+w-48,yy+26,14,TEXT2);
+  yy+=50;
+  wrapText(c2,'爆炸状态下暂停转层操作；合体后继续。右图色点仍实时反映魔方状态。',x,yy,w,18,2); yy+=56;
+  uiBtn(c2,'tutorial','重播 5 步教程',x,yy,w,42,{});
+  yy+=54;
+  uiBtn(c2,'close','收起工具面板（P）',x,yy,w,40,{}); }
+function drawHUD(c2,d){
+  ui.btns=[]; ui.slider=null; ui.field=null;
+  const W=L.w,H=L.h,barX=18,barY=14,barW=W-36,barH=52;
+  c2.save();
+  c2.beginPath(); rr(c2,barX,barY,barW,barH,12);
+  c2.fillStyle=PANEL; c2.fill(); c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+  uiChip(c2,d.solved?'已还原':'未还原',barX+12,barY+10,96,32,d.solved?'#2e7d5b':'#c07a1e');
+  uiText(c2,'步数 '+play.moves,barX+120,barY+32,15,TEXT2);
+  uiText(c2,'计时 '+d.timer.toFixed(2),barX+228,barY+32,15,TEXT2);
+  if(W>900&&play.scrambleText){ const a=play.scrambleText.split(' ');
+    const s=a.slice(0,12).join('  ')+(a.length>12?'  …':'');
+    uiText(c2,'打乱 '+s,barX+350,barY+32,13,MUTED); }
+  uiBtn(c2,'toggle',ui.open?'收起':'工具',barX+barW-104,barY+9,92,34,{on:ui.open});
+  c2.restore();
+  if(ui.toast&&performance.now()<ui.toastUntil){ const tw=Math.min(460,44+ui.toast.length*15),tx=(W-tw)/2,ty=H*0.46;
+    c2.beginPath(); rr(c2,tx,ty,tw,46,12);
+    c2.fillStyle=ui.theme==='dark'?'rgba(230,235,230,0.94)':'rgba(43,43,40,0.92)'; c2.fill();
+    c2.fillStyle=ui.theme==='dark'?'#10181c':'#fffdf6'; c2.font='600 16px sans-serif';
+    c2.textAlign='center'; c2.textBaseline='middle'; c2.fillText(ui.toast,W/2,ty+24);
+    c2.textAlign='left'; c2.textBaseline='alphabetic'; }
+  if(!ui.open){ ui.panel=null; return; }
+  /* 竖屏改为底部抽屉：上半屏仍能看到魔方本体；内容超长时面板内可滚动 */
+  const tall=W<=900;
+  const pw=tall?W-40:560,px=tall?20:W-pw-20;
+  const py=tall?520:78,ph=tall?H-py-44:Math.min(H-py-40,980);
+  ui.panel={x:px,y:py,w:pw,h:ph};
+  c2.beginPath(); rr(c2,px,py,pw,ph,16); c2.fillStyle=PANEL; c2.fill();
+  c2.lineWidth=2; c2.strokeStyle=CARD_LINE; c2.stroke();
+  const tabs=['操作','公式','视图'],tbw=(pw-36)/3;
+  for(let i=0;i<3;i++) uiBtn(c2,'tab',tabs[i],px+18+i*tbw,py+14,tbw-8,38,{on:ui.tab===i,arg:i});
+  const cx=px+20,cy=py+62,cw=pw-40,CONTENT_H=[540,700,540];
+  ui.scrollMax=Math.max(0,CONTENT_H[ui.tab]-(ph-84));
+  if(ui.scroll>ui.scrollMax) ui.scroll=ui.scrollMax;
+  ui.contentStart=ui.btns.length;
+  c2.save(); c2.beginPath(); c2.rect(px+2,py+56,pw-4,ph-60); c2.clip(); c2.translate(0,-ui.scroll);
+  if(ui.tab===0) drawTabOps(c2,cx,cy,cw,ph-84);
+  else if(ui.tab===1) drawTabFormula(c2,cx,cy,cw,ph-84);
+  else drawTabView(c2,cx,cy,cw,ph-84);
+  c2.restore();
+  if(ui.scrollMax>0){ const vh=ph-60,th=Math.max(30,vh*vh/CONTENT_H[ui.tab]);
+    const ty=py+56+(vh-th)*ui.scroll/ui.scrollMax;
+    c2.beginPath(); rr(c2,px+pw-9,ty,4,th,2); c2.fillStyle=CARD_LINE; c2.fill(); } }
+function uiHitLayer(x,y){
+  const inBar=x>=18&&x<=L.w-18&&y>=14&&y<=66,p=ui.panel;
+  const inPanel=p&&x>=p.x&&x<=p.x+p.w&&y>=p.y&&y<=p.y+p.h;
+  if(!inBar&&!inPanel) return false;
+  const cy=y+(ui.scroll||0);
+  if(inPanel&&ui.tab===2&&ui.slider){ const s=ui.slider;
+    if(x>=s.x-8&&x<=s.x+s.w+8&&cy>=s.y&&cy<=s.y+s.h){ ui.sliderDrag=true; setExplodeAt(x); return true; } }
+  for(let i=ui.btns.length-1;i>=0;i--){ const b=ui.btns[i],by=i>=ui.contentStart?cy:y;
+    if(x>=b.x&&x<=b.x+b.w&&by>=b.y&&by<=b.y+b.h){ handleUI(b.id,b.arg); return true; } }
+  if(inPanel&&y>p.y+56&&ui.scrollMax>0){ ui.scrollDrag={y:y,base:ui.scroll}; return true; }
+  return true; }
+function handleUI(id,arg){
+  switch(id){
+    case 'toggle': ui.open=!ui.open; break;
+    case 'tab': ui.tab=arg; ui.scroll=0; break;
+    case 'close': ui.open=false; break;
+    case 'turn': queueMove(parseMove(arg),'panel'); break;
+    case 'scramble': doScramble(); break;
+    case 'reset': doReset(); break;
+    case 'solve': doSolve(); break;
+    case 'view': resetView(); break;
+    case 'viewFront': setViewFront(); break;
+    case 'undo': undoMove(); break;
+    case 'solved': toSolved(); break;
+    case 'theme': applyTheme(ui.theme==='dark'?'light':'dark'); showToast('已切换主题'); break;
+    case 'themeLight': applyTheme('light'); break;
+    case 'themeDark': applyTheme('dark'); break;
+    case 'bgm': bgmToggle(); break;
+    case 'zoomIn': setZoom(ui.zoom+0.1); break;
+    case 'zoomOut': setZoom(ui.zoom-0.1); break;
+    case 'zoomReset': setZoom(1); break;
+    case 'explode': ui.explode=ui.explode>0.01?0:1; showToast(ui.explode?'已展开 · 转层暂停':'已合体 · 可继续转层'); break;
+    case 'tutorial': ui.open=false; tutOpen(0); break;
+    case 'run': runFormula(); break;
+    case 'clear': fx.value=''; showToast('公式已清空'); break;
+    case 'reuse': fx.value=play.scrambleText; break;
+    case 'lib': fx.value=LIB[arg].seq; runFormula(); break;
+  } }
+
 /* ================= 验收钩子 ================= */
 function selfTest(){
   const pt=(x,y)=>({clientX:ox+x*scl, clientY:oy+y*scl, bubbles:true});
@@ -655,17 +992,65 @@ function selfTest(){
   const sb = tut.btns.filter(function(b){ return b.id==='skip'; })[0];
   r.tutBtnHit = !!sb && tutHit(sb.x+4, sb.y+4)==='skip';
   tutClose(); r.tutClosed = tut.active===false;
+  /* ===== 工具 HUD 新增断言（本次功能补全） ===== */
+  play.batch=null; play.queue=[]; play.anim=null; play.state=makeCubies(); play.moves=0;
+  play.history=[]; play.scramble=[]; play.scrambleText=''; resetTimer();
+  ui.explode=0; ui.open=false; ui.tab=0; setZoom(1);
+  r.hudTurnKeys = TURN_KEYS.length===12 && MID_KEYS.length===6;
+  r.moveTokenRoundTrip = ['U',"U'",'D','D2','M',"S'",'F2'].every(function(t){ return moveToken(parseMove(t))===t; });
+  r.inverseToken = inverseToken('U')==="U'" && inverseToken("R'")==='R' && inverseToken('F2')==='F2';
+  doScramble();
+  r.scrambleGenerated = play.scramble.length===20 && play.scrambleText.length>0 && play.batch==='scramble';
+  for(let k=0;k<400;k++) playAt(0.05);
+  r.scrambleBatchDone = play.batch===null && play.moves===0 && !isSolved(facelets(play.state));
+  r.timerAfterScramble = play.tRunning===true;
+  queueMove(parseMove('R'),'test'); queueMove(parseMove('U'),'test');
+  for(let k=0;k<40;k++) playAt(0.05);
+  r.userMoveCounted = play.moves===2 && play.history.length===2;
+  doSolve();
+  r.solveQueued = play.batch==='solve' && play.queue.length===22;
+  for(let k=0;k<120;k++) playAt(0.05);
+  r.solveRestores = isSolved(facelets(play.state)) && play.batch===null && play.history.length===0;
+  r.solveNotCounted = play.moves===2;
+  fx.value="R U R' U' F2"; runFormula();
+  r.formulaParsed = play.queue.length===5;
+  const qbad=play.queue.length; fx.value='Q9'; runFormula();
+  r.formulaRejectsBad = play.queue.length===qbad;
+  fx.value=''; play.queue=[]; play.anim=null; play.batch=null; play.history=[];
+  applyTheme('dark'); r.themeDark = ui.theme==='dark'&&BG!==THEMES.light.bg;
+  applyTheme('light'); r.themeLight = ui.theme==='light'&&BG===THEMES.light.bg;
+  setZoom(1.4); r.zoomApplied = Math.abs(L.cube.s-1.4)<1e-6; setZoom(1);
+  ui.explode=1; const qg=play.queue.length; queueMove(parseMove('U'),'test');
+  r.explodeGuard = play.queue.length===qg; ui.explode=0;
+  ui.open=true; ui.tab=0; drawHUD(ctx,playAt(0));
+  r.hudButtons = ui.btns.length>=20 && !!ui.panel;
+  const hb=ui.btns.filter(function(b){ return b.id==='scramble'; })[0];
+  r.hudHit = !!hb && uiHitLayer(hb.x+4,hb.y+4)===true;
+  /* 复位到干净现场，避免影响后续取证帧 */
+  play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.moves=0;
+  play.history=[]; play.scramble=[]; play.scrambleText=''; resetTimer();
+  ui.open=false; ui.panel=null; ui.tab=0; ui.explode=0; setZoom(1); applyTheme('light'); fx.value='';
   mode='demo';
   return r;
 }
 if(new URLSearchParams(location.search).get('test')==='1'){
   document.title = 'TEST ' + JSON.stringify(selfTest());
 }
+applyTheme('light');
+/* 证据/调试帧不渲染 HUD，保持「演示画面本体零 UI」；?ui=1 可强制显示 */
+if(QP.get('ui')!=='1' && (qpT!==null||qpPlay!==null||qpRd!==null||qpTut!==null||QP.get('test')==='1')) ui.shown=false;
 if(qpPlay!==null){ mode='play'; play.state=baseState(); play.anim=null; play.moves=0;
-  play.queue = qpPlay? qpPlay.split(',').map(parseMove) : []; setHint(); }
+  play.queue = qpPlay? qpPlay.split(',').map(parseMove) : []; play.batch=null; play.history=[]; resetTimer(); setHint(); }
 if(qpRd!==null){ const parts=qpRd.split(':').map(Number); mode='play'; play.ringDrag={kind:'ring', i:parts[0], a0:-Math.PI/2, acc:parts[1]}; setHint(); }
 tutLoad();
 if(qpTut!==null){ tutOpen(0); tutGo(parseInt(qpTut,10)||0); }
+/* 新增验收参数：?tools=1&tab=<0|1|2> 打开工具面板；?theme=dark 深色；?ui=1 强制 HUD */
+if(QP.get('tools')==='1'){ mode='play'; ui.shown=true; ui.open=true;
+  ui.tab=parseInt(QP.get('tab')||'0',10)||0; setHint(); }
+if(QP.get('theme')==='dark') applyTheme('dark');
+if(QP.get('explode')!==null) ui.explode=clamp(parseFloat(QP.get('explode'))||0,0,1);
+if(QP.get('scramble')==='1'){ doScramble(); play.anim=null; play.queue=[]; play.batch=null;
+  for(let i=0;i<play.scramble.length;i++) applyMove(play.state,parseMove(play.scramble[i])); }
 window.__orbit = {
   seek(t){ seekT=t; mode='demo'; }, resume(){ seekT=null; t0=performance.now(); },
   setMode(m){ mode=m; setHint(); },
@@ -675,6 +1060,14 @@ window.__orbit = {
   solved(){ return isSolved(this.facelets()); },
   moveCount(){ return mode==='play'?play.moves:demoAt(seekT!==null?seekT:0).moveCount; },
   rings:RINGS, slots:SLOTS, timeline:T,
+  tools(v){ ui.shown=true; mode='play'; ui.open=(v!==false); setHint(); },
+  tab(i){ ui.tab=i; },
+  scramble:doScramble, solve:doSolve, reset:doReset, solved:toSolved, undo:undoMove,
+  theme:applyTheme, explode(v){ ui.explode=clamp(v,0,1); }, zoom:setZoom,
+  formula(s){ fx.value=s; runFormula(); },
+  get hud(){ return {open:ui.open,tab:ui.tab,shown:ui.shown,theme:ui.theme,explode:ui.explode,
+    zoom:ui.zoom,moves:play.moves,timer:elapsedSec(),history:play.history.slice(),
+    scramble:play.scrambleText,btns:ui.btns.length}; },
   tut:{ open:tutOpen, close:tutClose, go:tutGo, get active(){ return tut.active; }, get step(){ return tut.step; },
         get btns(){ return tut.btns.slice(); }, steps:TUT.length }
 };

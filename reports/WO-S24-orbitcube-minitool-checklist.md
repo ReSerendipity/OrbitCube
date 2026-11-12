@@ -42,7 +42,7 @@
 ## 二、自动检查
 
 - [ ] **2.1 `selfTest()` 全绿**
-  - 通过判据：在 4 组视口（1180×982 wide、512×746 tall、512×642 tall、512×470 wide）分别以 `index.html?test=1` 运行，`document.title` 显示 28 项断言全绿；页面 console 无 `Uncaught`。
+  - 通过判据：在 4 组视口（1180×982 wide、512×746 tall、512×642 tall、512×470 wide）分别以 `index.html?test=1` 运行，`document.title` 显示 46 项断言全绿；页面 console 无 `Uncaught`。
   - 证据留存：4 组视口的 `document.title` 回包 + console 输出。
 
 - [ ] **2.2 像素 / 序列回归口径（引用 W4/W5 结果）**
@@ -98,7 +98,7 @@
   - 证据留存：授权消息记录 + 登录态确认时间。判定人：人工判定（Doro）。
 
 - [ ] **4.2 上传后校验（哈希 / 可打开）**
-  - 通过判据：上传完成后重新获取平台侧产物，其 SHA256 与本地 `Get-FileHash` 值一致；平台侧可正常加载（入口为 `index.html`，`?test=1` 28 项全绿）。
+  - 通过判据：上传完成后重新获取平台侧产物，其 SHA256 与本地 `Get-FileHash` 值一致；平台侧可正常加载（入口为 `index.html`，`?test=1` 46 项全绿）。
   - 证据留存：本地 / 平台侧哈希对照 + 平台侧自检截图。
 
 - [ ] **4.3 失败回滚步骤**
@@ -133,7 +133,7 @@ README.internal §6 最后一行：「官方 minitool 审计 + 上传 + 发布 �
 | README.internal §2 本地启用钩子 | 1.2 pre-push 门禁自测 |
 | README.internal §6 表格（WO-S07 / S14 / S18 / B10 结论） | 2.2 像素 / 序列回归口径 |
 | docs/10 §2 体积上限 10 MiB / 建议 ≤2 MiB、zip 14.8 KB | 2.3 包体积上限 |
-| docs/10 §4 4 组视口 28 项断言 | 2.1 selfTest() 全绿 |
+| docs/10 §4 4 组视口 46 项断言 | 2.1 selfTest() 全绿 |
 | docs/10 §5 未做与边界 | 3.5 未实测项披露 |
 | README「来源与许可」 | 3.4 许可与素材来源 |
 

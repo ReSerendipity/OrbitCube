@@ -20,21 +20,34 @@
 | 空格 | 演示 ↔ 可玩 |
 | T / Esc | 教程 开/重播 · 关 |
 | A / H | 程序化 BGM 开关（默认静音）/ 隐藏提示行 |
+| P / Z | 展开·收起工具面板 / 撤销上一步 |
 
 演示期间底部常显「阶段 + 剩余秒数 + 接管方式」提示行。
 
-调试/验收：`index.html?t=<秒>` 定点截图；`index.html?test=1` 跑 28 项自检（结果在 document.title）；`?play=<公式>`、`?rd=<环:弧度>`、`?tut=<步>` 出交互/教程证据截图。
+## 可玩模式 · 工具面板
+按 `P` 或点状态条右侧「工具」展开。顶部状态条常显 **还原状态徽章 / 步数 / 计时**（计时从打乱结束或首次操作起算，复原即停）；演示与证据帧不渲染 HUD，画面本体仍零 UI。
+
+| 页 | 内容 |
+|---|---|
+| 操作 | 打乱（20 步随机公式，实时显示）/ 复位（回本局打乱起点）/ 还原（逆序自动复原）/ 视角 / 撤销 / 复原 / 主题；12 键层转动矩阵 + 本作特有 `M M' E E' S S'` |
+| 公式 | 公式序列输入、执行 / 清空、打乱公式重用、5 条常用公式库（点击即执行）、记号说明 |
+| 视图 | 深浅色主题、缩放（按钮 / 滚轮）、默认等轴 / 正面视角、爆炸图拆解（滑杆 + 展开/合体，爆炸态暂停转层）、重播教程 |
+
+竖屏（手机）面板为**底部抽屉**，上半屏仍可见魔方；面板内可拖动或滚轮滚动。HUD 区域内手势不会穿透到魔方，避免误转层。主题只换背景/线条/文字，贴纸色与实测几何常量不变。
+
+调试/验收：`index.html?t=<秒>` 定点截图；`index.html?test=1` 跑 46 项自检（结果在 document.title）；`?play=<公式>`、`?rd=<环:弧度>`、`?tut=<步>` 出交互/教程证据截图；`?tools=1&tab=<0\|1\|2>`、`?theme=dark`、`?explode=<0..1>`、`?scramble=1`、`?ui=1` 出工具面板/主题/爆炸/打乱态证据。
 
 ## 小红书小工具包
 ```bash
-python scripts/build_minitool.py 1.1.0   # → minitool-build/ 与 dist/orbitcube-minitool-1.1.0.zip
+python scripts/build_minitool.py <版本号>   # → minitool-build/ 与 dist/orbitcube-minitool-<版本号>.zip
 python scripts/audit_minitool.py ./minitool-build
 python scripts/audit_minitool.py dist/orbitcube-minitool-1.1.0.zip
 ```
 容器合规改造与未实测项见 `docs/10_教程与minitool适配.md`（官方 `audit_artifact` 仍需从上传页下载后跑一次；Chrome 61 与真机/模拟器未实测）。
 
 ## 结构
-- `index.html` + `app.js` — 全部实现（常量/状态机/渲染/导演/输入/教程/BGM/验收钩子）。
+- `index.html` + `app.js` — 全部实现（常量/状态机/渲染/导演/输入/教程/BGM/工具 HUD/验收钩子）；`index.html` 另含唯一一个公式输入 `<input>`，无内联脚本。
+- `reports/13` — 设备侧竞品「3D 魔方」审查与本仓功能差距/补全记录。
 - `docs/01–04`、`08–10` — 视频分析、决策拍板、检索判定、需求规格；用户反馈与范围修订、可用性修订、教程与小工具适配。`05`–`07`（验收 / 视觉对照 / 复刻度）已归档到 `_archive/执行记录/2026-11/`。
 - `evidence/` — probe.json、三层抽帧、带时间码联系表、30 时刻全分辨率帧、54 槽位实测、音轨信号、成品截图、并排对照图、教程/多视口截图、自检回包。
 - `scripts/` — `audit_minitool.py`（容器自审）、`build_minitool.py`（打包+双审计）；`minitool-build/`、`dist/` 为构建产物。

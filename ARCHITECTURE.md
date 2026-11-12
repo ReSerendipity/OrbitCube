@@ -9,7 +9,7 @@
 
 ## 2. 组件与依赖方向
 
-代码全部在 `app.js`（582 行，11 个分区注释块），依赖**单向向下**，无反向引用：
+代码全部在 `app.js`（1073 行，13 个分区注释块），依赖**单向向下**，无反向引用：
 
 | 分区 | 职责 | 依赖 | 被谁依赖 |
 |---|---|---|---|
@@ -22,9 +22,10 @@
 | 渲染：轨道图 | 9 圆描画/擦除、54 点、弧滑 hop+拖尾、飞入飞出、标签/悬停/旋钮反馈 | 常量、投影 | 主循环 |
 | 可玩模式 | `play` 状态、队列、`playAt(dt)`、`LAYOUT` wide/tall 与 `partMap/partInv` | 状态机 | 输入、渲染 |
 | 教程 | `TUT` 5 步、聚光遮罩、手势箭头、按钮命中、实操门槛 | 可玩模式 | 输入、主循环 |
-| BGM | WebAudio 程序化铺底，默认关 | — | 输入 |
-| 主循环 / 输入 | rAF、resize、pointerdown/move/up 三通道分派、键盘 | 以上全部 | — |
-| 验收钩子 | `selfTest()` 28 断言、`window.__orbit`、`?t/?play/?rd/?tut/?test` 调试参数 | 以上全部 | 无（终端） |
+| 工具 HUD | 状态条（徽章/步数/计时）、三页面板（操作/公式/视图）、命中数组、随机打乱与逆序复原、主题/缩放/爆炸、Toast、面板滚动 | 状态机、可玩模式、常量 | 输入、主循环、验收 |
+| BGM | WebAudio 程序化铺底，默认关 | — | 输入、工具 HUD |
+| 主循环 / 输入 | rAF、resize、pointerdown/move/up 三通道分派、键盘、滚轮、HUD 命中优先 | 以上全部 | — |
+| 验收钩子 | `selfTest()` 46 断言、`window.__orbit`（含 `tools/hud/formula`）、`?t/?play/?rd/?tut/?test/?tools/?theme/?explode/?scramble/?ui` 调试参数 | 以上全部 | 无（终端） |
 
 `index.html` 仅 22 行：样式 + canvas + `<script src="app.js">`，**不含内联脚本**（小红书小工具容器硬要求，见 `docs/10_教程与minitool适配.md`）。
 
@@ -54,7 +55,7 @@
 - 不复制任何第三方仓库代码：`docs/03` 判定为「部分可复用组件」，仅借鉴 MIT 件的布局语义与形态确认。
 - 不搬运源视频音轨；BGM 为纯 WebAudio 合成，默认静音。
 - 不反推原作者的群论嵌入数学（视频证据不可反推，`docs/01` §8 已留白）；右图几何以帧内实测为准。
-- 不做账号、云存档、关卡化进度；不做多阶魔方（2×2/4×4）。
+- 不做账号、云存档、关卡化进度；不做多阶魔方（2×2/4×4）。工具 HUD 是可玩模式的**附加层**，不参与演示时间轴、不改变双视图状态机；「还原」为逆序回放而非通用求解器，成绩存档/排行榜仍不做。
 - 小红书笔记发布与小工具上传不在本仓职责，属另一条流水线（`xhs-note-and-minitool`），本仓只负责产出合规的 `minitool-build/` 与 zip。
 
 ## 6. 变更影响面
@@ -66,6 +67,8 @@
 | 时间轴表 `T` | `docs/01` §3 时间轴、演示提示行倒数、`?t=` 证据帧 | `?test=1` + 关键秒重截 |
 | 输入层（pointer 三件套 / `dragMove` / `pick*`） | 双向操纵、教程第 2/4 步、点击拾取 | `?test=1`（`ringDrag*`/`cubeDrag*`/`faceTwist*`/`inputClick`） |
 | `LAYOUT`（wide/tall）与 `partMap/partInv` | 手机竖屏命中、教程聚光孔与卡片 | 4 组视口跑 `?test=1` |
+| 工具 HUD（`drawHUD`/`uiHitLayer`/`queueMove`/`doSolve`） | 双视图命中区域、步数/计时口径、竖屏抽屉滚动 | `?test=1` 46/46 + `?tools=1&tab=0/1/2` 三页截图 + tall 视口 |
+| 主题变量 `applyTheme` | 演示画面底色（默认不变）、教程卡片对比度 | `?t=13` 零 UI 回归 + `?theme=dark` 截图 |
 | 把逻辑改回内联 `<script>` | 违反小红书容器硬规则 | `python scripts/audit_minitool.py ./minitool-build` |
 | 重跑取证脚本 | `evidence/` 全量、`docs/01` 数值 | 同步修订 `docs/01` 表格 |
 | 版本字面量 | 仅 `scripts/build_minitool.py` 参数与 `dist/` 文件名 | 不新增第三处版本号 |
