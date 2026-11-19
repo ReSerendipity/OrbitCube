@@ -18,7 +18,7 @@ bash .githooks/pre-push origin HEAD     # 手工自测
 
 ## 3. 验收与出图（本机 Chrome，路径按各自环境）
 ```bash
-# 46 项断言（结果写 document.title）
+# 56 项断言（结果写 document.title）
 chrome --headless=new --disable-gpu --virtual-time-budget=2000 \
        --dump-dom "file:///<仓根绝对路径>/index.html?test=1"
 

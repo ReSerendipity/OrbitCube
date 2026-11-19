@@ -30,7 +30,7 @@ BAN_JS = [
 BAN_ES = [
     (r"\?\.", "可选链（ES2020，Chrome 61 不支持）"),
     (r"\?\?", "空值合并（ES2020）"),
-    (r"\{\s*\.\.\.", "对象 spread（ES2018）"),
+    (r"[{,]\s*\.\.\.", "对象 spread（ES2018，含中段 spread）"),
     (r"\bflatMap\b", "Array.flatMap（ES2019）"),
     (r"\bObject\.fromEntries\b", "Object.fromEntries（ES2019）"),
     (r"\bpad(Start|End)\b", "padStart/padEnd（ES2017 可用，但 Chrome 61 起支持，保留提醒）"),
@@ -95,23 +95,20 @@ def main():
     for name, text in sorted(files.items()):
         if name.endswith(".js"):
             for pat, why in BAN_JS + BAN_ES:
-                m = re.search(pat, text)
-                if m:
+                for m in re.finditer(pat, text):
                     line = text[:m.start()].count("\n") + 1
                     (warns if "保留提醒" in why else errs).append("%s:%d %s" % (name, line, why))
         if name.endswith(".html"):
             for pat, why in BAN_HTML:
-                m = re.search(pat, text)
-                if m:
+                for m in re.finditer(pat, text):
                     errs.append("%s %s -> %s" % (name, why, text[max(0, m.start()):m.start() + 60].replace("\n", " ")))
             css = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", text, re.S | re.I))
             for pat, why in BAN_CSS:
-                m = re.search(pat, css)
-                if m:
+                for m in re.finditer(pat, css):
                     errs.append("%s <style> %s" % (name, why))
         if name.endswith(".css"):
             for pat, why in BAN_CSS:
-                if re.search(pat, text):
+                for m in re.finditer(pat, text):
                     errs.append("%s %s" % (name, why))
     if not any(v.startswith("app.js") or v.endswith(".js") for v in files):
         warns.append("未发现外部 .js（若逻辑内联在 html 将违反容器规则）")
