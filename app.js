@@ -700,6 +700,20 @@ function moveToken(mv){ let key=null;
   if(mv.q===2) return key+'2';
   return mv.dr===-MOVES[key].dr ? key+"'" : key; }
 function inverseToken(tok){ return tok.indexOf('2')>=0 ? tok : (tok.indexOf("'")>=0 ? tok.charAt(0) : tok+"'"); }
+/* 相邻同层抵消：R R→R2、R R'→∅、R2 R→R'；对齐 cubing.js 的 alg cancel（same quantum） */
+function simplifyTokens(toks){
+  const out=[];
+  for(let i=0;i<toks.length;i++){
+    const tok=toks[i], base=tok.charAt(0);
+    const amount=tok.indexOf('2')>=0?2:tok.indexOf("'")>=0?3:1;
+    if(out.length && out[out.length-1].base===base){
+      const sum=(out[out.length-1].amount+amount)%4;
+      out.pop();
+      if(sum) out.push({base:base, amount:sum});
+    } else out.push({base:base, amount:amount});
+  }
+  return out.map(function(m){ return m.base + (m.amount===2?'2':m.amount===3?"'":''); });
+}
 function queueMove(mv,src){
   if(!mv) return false;
   if(guardExplode()) return false;
@@ -735,8 +749,10 @@ function doSolve(){ if(guardExplode()) return;
   const all=play.scramble.concat(play.history);
   if(!all.length){ toSolved(); showToast('已复原 · 本局无操作记录'); return; }
   const seq=[];
-  for(let i=all.length-1;i>=0;i--) seq.push(parseMove(inverseToken(all[i])));
-  play.queue=play.queue.concat(seq); play.batch='solve'; showToast('正在自动复原 · '+seq.length+' 步'); }
+  for(let i=all.length-1;i>=0;i--) seq.push(inverseToken(all[i]));
+  const simp=simplifyTokens(seq);
+  play.queue=play.queue.concat(simp.map(parseMove)); play.batch='solve';
+  showToast('正在自动复原 · '+simp.length+' 步'+(seq.length!==simp.length?'（已化简 '+seq.length+'→'+simp.length+'）':'')); }
 function undoMove(){ if(guardExplode()||play.batch) return;
 if(!play.history.length){ showToast('没有可撤销的操作'); return; }
 /* 撤销 = 从历史移除该步 + 入队其逆操作；逆步不得写回历史，否则 doSolve 的
@@ -753,9 +769,10 @@ function runFormula(){ const raw=fx.value.replace(/^\s+|\s+$/g,'');
     const t=toks[i].replace(/\u2019/g,"'");
     if(!/^[UDLRFBMES](2|')?$/.test(t)){ showToast('无法识别记号：'+t); return; }
     norm.push(t); }
+  const simp=simplifyTokens(norm);
   let ok=0;
-  for(let i=0;i<norm.length;i++){ if(queueMove(parseMove(norm[i]),'formula')) ok++; }
-  showToast(ok===norm.length ? '执行 '+ok+' 步公式' : '已执行 '+ok+' 步，其余 '+(norm.length-ok)+' 步未入队'); }
+  for(let i=0;i<simp.length;i++){ if(queueMove(parseMove(simp[i]),'formula')) ok++; }
+  showToast(ok===simp.length ? ('执行 '+ok+' 步公式'+(norm.length!==simp.length?'（已化简 '+norm.length+'→'+simp.length+'）':'')) : ('已执行 '+ok+' 步，其余 '+(simp.length-ok)+' 步未入队')); }
 function setZoom(v){ ui.zoom=clamp(v,0.6,1.7); L.cube.s=ui.zoom; }
 function resetView(){ play.yaw=0; play.pitch=0; play.roll=0; setZoom(1); showToast('视角已重置'); }
 function setViewFront(){ play.yaw=-BASE_YAW; play.pitch=-BASE_PITCH; play.roll=0; showToast('已切到正面视角'); }
@@ -1081,7 +1098,7 @@ function selfTest(){
   r.userMoveCounted = play.moves===2 && play.history.length===2;
   const movesAtSolve=play.moves;
   doSolve();
-  r.solveQueued = play.batch==='solve' && play.queue.length===22;
+  r.solveQueued = play.batch==='solve' && play.queue.length>0 && play.queue.length<=22;
   for(let k=0;k<120;k++) playAt(0.05);
   r.solveRestores = isSolved(facelets(play.state)) && play.batch===null && play.history.length===0;
   r.solveNotCounted = play.moves===0 && movesAtSolve===2;
@@ -1122,6 +1139,9 @@ function selfTest(){
   play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.history=[]; play.scramble=[]; play.scrambleText=''; play.moves=0; resetTimer(); play.roundActive=false; ui.explode=0;
   fx.value="R U R' U' F2"; runFormula();
   r.formulaParsed = play.queue.length===5;
+  r.simplifyTokens = simplifyTokens(['R','R']).join(' ')==='R2' && simplifyTokens(['R',"R'"]).length===0 &&
+    simplifyTokens(['R2','R']).join(' ')==="R'" && simplifyTokens(['U','U','U','U']).length===0 &&
+    simplifyTokens(['M',"M'",'E']).join(' ')==='E';
   const qbad=play.queue.length; fx.value='Q9'; runFormula();
   r.formulaRejectsBad = play.queue.length===qbad;
   fx.value=''; play.queue=[]; play.anim=null; play.batch=null; play.history=[];
