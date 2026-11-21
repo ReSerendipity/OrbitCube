@@ -866,7 +866,7 @@ function drawTabFormula(c2,x,y,w){
   c2.beginPath(); rr(c2,x,yy,w,Math.round(62*HS),8); c2.fillStyle=CARD2; c2.fill();
   c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
   wrapWords(c2,play.scrambleText||'（暂无，点「打乱」生成）',x+12,yy+Math.round(24*HS),w-24,20,3); yy+=Math.round(78*HS);
-  uiText(c2,'还原公式（自动复原的逆序序列）',x,yy,14,MUTED);
+  uiText(c2,'还原公式',x,yy,14,MUTED);
   uiBtn(c2,'reuseSolve','填入输入框',x+w-96,yy-18,92,28,{}); yy+=8;
   c2.beginPath(); rr(c2,x,yy,w,Math.round(62*HS),8); c2.fillStyle=CARD2; c2.fill();
   c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
