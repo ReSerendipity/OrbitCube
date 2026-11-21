@@ -18,7 +18,7 @@ bash .githooks/pre-push origin HEAD     # 手工自测
 
 ## 3. 验收与出图（本机 Chrome，路径按各自环境）
 ```bash
-# 57 项断言（结果写 document.title）
+# 61 项断言（结果写 document.title）
 chrome --headless=new --disable-gpu --virtual-time-budget=2000 \
        --dump-dom "file:///<仓根绝对路径>/index.html?test=1"
 
@@ -28,7 +28,7 @@ chrome --headless=new --disable-gpu --hide-scrollbars --window-size=1202,1080 \
        "file:///<仓根绝对路径>/index.html?t=13"
 ```
 - 视口参数：`?t=<秒>` 演示定点、`?play=<公式>` 可玩转层、`?rd=<环:弧度>` 旋钮反馈、`?tut=<步>` 教程、`?test=1` 自检。
-- 工具 HUD 参数（2026-11-12 新增）：`?tools=1&tab=<0|1|2>` 打开操作/公式/视图页、`?theme=dark` 深色、`?explode=<0..1>` 爆炸度、`?scramble=1` 直接落打乱态、`?ui=1` 在证据帧强制显示 HUD。默认 `?t/?play/?rd/?tut/?test` 一律不渲染 HUD，保证演示画面零 UI。
+- 工具 HUD 参数（2026-11-12 新增）：`?tools=1&tab=<0|1|2>` 打开操作/公式/视图页、`?theme=dark` 深色、`?explode=<0..1>` 爆炸度、`?scramble=1` 直接落打乱态、`?solve=1` 真实跑「打乱→两次转层→自动复原」并停在公式页（出「还原公式」已生成态）、`?ui=1` 在证据帧强制显示 HUD。默认 `?t/?play/?rd/?tut/?test` 一律不渲染 HUD，保证演示画面零 UI。
 - 证据帧：`evidence/impl/hud_ops_wide.png`、`hud_formula_wide.png`、`hud_view_dark.png`、`hud_ops_tall.png`、`hud_formula_tall.png`、`demo_t13_zero_ui.png`。
 - 内置浏览器（Qoder in-app Browser）视口不可见时截图会返回 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，改走上面的 headless 路径。
 - headless `--window-size` 的 `innerWidth` 存在下限（实测最小约 512），**320/360 CSS 宽度必须在真机或 DevTools 设备模式复验**。

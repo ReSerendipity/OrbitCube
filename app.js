@@ -374,7 +374,7 @@ function drawDiagram(ctx, d, view){
 
 /* ================= 可玩模式 ================= */
 const play = { state: baseState(), queue: [], anim: null, yaw:0, pitch:0, roll:0, moves:0, ringDrag:null, hover:null, lastSource:null,
-  history:[], scramble:[], scrambleText:'', batch:null, tStart:0, tElapsed:0, tRunning:false, roundActive:false };
+  history:[], scramble:[], scrambleText:'', solveText:'', batch:null, tStart:0, tElapsed:0, tRunning:false, roundActive:false };
 function elapsedSec(){ return play.tRunning ? play.tElapsed+(performance.now()-play.tStart)/1000 : play.tElapsed; }
 function startTimer(){ if(play.tRunning) return; play.tElapsed=0; play.tStart=performance.now(); play.tRunning=true; play.roundActive=true; }
 function stopTimer(){ play.tElapsed=elapsedSec(); play.tRunning=false; }
@@ -720,9 +720,14 @@ function queueMove(mv,src){
   if(play.batch) return false;
   if(play.queue.length>=64){ showToast('操作太快，稍候'); return false; }
   play.queue.push(mv); play.lastSource=src||'ui';
+  play.solveText='';   /* 新的手动/公式操作使上一份还原公式失效，避免文案说谎 */
   const tok=moveToken(mv); if(tok) play.history.push(tok);
   if(!play.roundActive) startTimer();
   return true; }
+/* 打乱步数单一来源：文案、断言、还原队列上限全部由此派生，不得再写死数字 */
+const SCRAMBLE_N = 20;
+function scrambleToastText(n){ return '已打乱 · '+n+' 步 · 可点「还原」自动复原'; }
+function scrambleHintText(){ return '点击「打乱」生成 '+SCRAMBLE_N+' 步随机公式'; }
 function randomScramble(n){ const faces=['U','D','L','R','F','B'], suf=['',"'",'2'], out=[];
   let lastAxis=-1;
   for(let i=0;i<n;i++){ let f,ax;
@@ -730,18 +735,18 @@ function randomScramble(n){ const faces=['U','D','L','R','F','B'], suf=['',"'",'
     lastAxis=ax; out.push(f+suf[(Math.random()*3)|0]); }
   return out; }
 function doScramble(){ if(guardExplode()) return;
-  const toks=randomScramble(20);
+  const toks=randomScramble(SCRAMBLE_N);
   play.state=makeCubies(); play.anim=null; play.queue=toks.map(parseMove);
-  play.history=[]; play.scramble=toks.slice(); play.scrambleText=toks.join(' ');
+  play.history=[]; play.scramble=toks.slice(); play.scrambleText=toks.join(' '); play.solveText='';
   play.moves=0; resetTimer(); play.roundActive=false; play.batch='scramble';
-  showToast('已打乱 · 20 步 · 可点「还原」自动复原'); }
+  showToast(scrambleToastText(toks.length)); }
 function doReset(){ if(guardExplode()) return;
   const st=makeCubies(); for(let i=0;i<play.scramble.length;i++) applyMove(st,parseMove(play.scramble[i]));
-  play.state=st; play.anim=null; play.queue=[]; play.batch=null; play.history=[];
+  play.state=st; play.anim=null; play.queue=[]; play.batch=null; play.history=[]; play.solveText='';
   play.moves=0; resetTimer(); play.roundActive=false; showToast(play.scramble.length?'已回到本局打乱起点':'已回到复原态'); }
 function toSolved(){ if(guardExplode()) return;
   play.state=makeCubies(); play.anim=null; play.queue=[]; play.batch=null;
-  play.history=[]; play.scramble=[]; play.scrambleText=''; play.moves=0; resetTimer(); play.roundActive=false;
+  play.history=[]; play.scramble=[]; play.scrambleText=''; play.solveText=''; play.moves=0; resetTimer(); play.roundActive=false;
   showToast('已复原 · 可点「打乱」开始新一局'); }
 function doSolve(){ if(guardExplode()) return;
   if(play.batch){ showToast('正在打乱/还原，稍候'); return; }
@@ -751,14 +756,15 @@ function doSolve(){ if(guardExplode()) return;
   const seq=[];
   for(let i=all.length-1;i>=0;i--) seq.push(inverseToken(all[i]));
   const simp=simplifyTokens(seq);
+  play.solveText=simp.join(' ');
   play.queue=play.queue.concat(simp.map(parseMove)); play.batch='solve';
-  showToast('正在自动复原 · '+simp.length+' 步'+(seq.length!==simp.length?'（已化简 '+seq.length+'→'+simp.length+'）':'')); }
+  showToast('正在自动复原 · '+simp.length+' 步'+(seq.length!==simp.length?'（已化简 '+seq.length+'→'+simp.length+'）':'')+' · 还原公式见「公式」页'); }
 function undoMove(){ if(guardExplode()||play.batch) return;
 if(!play.history.length){ showToast('没有可撤销的操作'); return; }
 /* 撤销 = 从历史移除该步 + 入队其逆操作；逆步不得写回历史，否则 doSolve 的
  * 「打乱 + 历史」逆序反解会被恒等对消，导致撤销后还原失效（P1） */
 const tok=play.history.pop(), inv=inverseToken(tok);
-const mv=parseMove(inv); mv.undo=true; play.queue.push(mv);
+const mv=parseMove(inv); mv.undo=true; play.queue.push(mv); play.solveText='';
 play.moves=Math.max(0,play.moves-1); play.lastSource='undo'; showToast('撤销 '+tok); }
 function runFormula(){ const raw=fx.value.replace(/^\s+|\s+$/g,'');
   if(!raw){ showToast('请先输入公式'); return; }
@@ -841,7 +847,7 @@ function drawTabOps(c2,x,y,w){
   uiText(c2,'打乱公式',x,yy,14,MUTED); yy+=8;
   c2.beginPath(); rr(c2,x,yy,w,Math.round(58*HS),8); c2.fillStyle=CARD2; c2.fill();
   c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
-  wrapWords(c2,play.scrambleText||'点击「打乱」生成 20 步随机公式',x+12,yy+Math.round(24*HS),w-24,20,2); }
+  wrapWords(c2,play.scrambleText||scrambleHintText(),x+12,yy+Math.round(24*HS),w-24,20,2); }
 function drawTabFormula(c2,x,y,w){
   let yy=y+14, fh=44;
   ui.field={x:x,y:yy,w:w-170,h:fh};
@@ -860,6 +866,11 @@ function drawTabFormula(c2,x,y,w){
   c2.beginPath(); rr(c2,x,yy,w,Math.round(62*HS),8); c2.fillStyle=CARD2; c2.fill();
   c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
   wrapWords(c2,play.scrambleText||'（暂无，点「打乱」生成）',x+12,yy+Math.round(24*HS),w-24,20,3); yy+=Math.round(78*HS);
+  uiText(c2,'还原公式（自动复原的逆序序列）',x,yy,14,MUTED);
+  uiBtn(c2,'reuseSolve','填入输入框',x+w-96,yy-18,92,28,{}); yy+=8;
+  c2.beginPath(); rr(c2,x,yy,w,Math.round(62*HS),8); c2.fillStyle=CARD2; c2.fill();
+  c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+  wrapWords(c2,play.solveText||'（暂无，点「还原」后生成）',x+12,yy+Math.round(24*HS),w-24,20,3); yy+=Math.round(78*HS);
   uiText(c2,'常用公式库（点击即执行）',x,yy,14,MUTED); yy+=12;
   for(let i=0;i<LIB.length;i++){
     c2.beginPath(); rr(c2,x,yy,w,54,9); c2.fillStyle=CARD2; c2.fill();
@@ -905,7 +916,7 @@ function drawTabView(c2,x,y,w){
   uiText(c2,(ui.explode*100).toFixed(0)+'%',x+w-48,yy+26,14,TEXT2);
   yy+=50;
   wrapText(c2,'爆炸状态下暂停转层操作；合体后继续。右图色点仍实时反映魔方状态。',x,yy,w,18,2); yy+=56;
-  uiBtn(c2,'tutorial','重播 5 步教程',x,yy,w,42,{});
+  uiBtn(c2,'tutorial','重播 '+TUT.length+' 步教程',x,yy,w,42,{});
   yy+=54;
   uiBtn(c2,'close','收起工具面板（P）',x,yy,w,40,{});
   yy+=48;
@@ -1002,6 +1013,8 @@ function handleUI(id,arg){
     case 'run': runFormula(); break;
     case 'clear': fx.value=''; showToast('公式已清空'); break;
     case 'reuse': fx.value=play.scrambleText; break;
+    case 'reuseSolve': fx.value=play.solveText;
+      showToast(play.solveText?('已填入还原公式 · '+play.solveText.split(' ').length+' 步'):'还没有还原公式，先点「还原」'); break;
     case 'lib': fx.value=LIB[arg].seq; runFormula(); break;
     case 'credits': showToast('素材与许可：代码与原创素材 MIT（ReSerendipity）· 详见 CREDITS.md',4000); break;
   } }
@@ -1089,7 +1102,10 @@ function selfTest(){
   r.moveTokenRoundTrip = ['U',"U'",'D','D2','M',"S'",'F2'].every(function(t){ return moveToken(parseMove(t))===t; });
   r.inverseToken = inverseToken('U')==="U'" && inverseToken("R'")==='R' && inverseToken('F2')==='F2';
   doScramble();
-  r.scrambleGenerated = play.scramble.length===20 && play.scrambleText.length>0 && play.batch==='scramble';
+  r.scrambleGenerated = play.scramble.length===SCRAMBLE_N && play.scrambleText.length>0 && play.batch==='scramble';
+  /* 步数单一来源：文案里的数字必须由 SCRAMBLE_N 派生，改 N 后文案不得再说旧数字 */
+  r.scrambleCountDerived = scrambleToastText(7).indexOf('7 步')>=0 &&
+    scrambleHintText().indexOf(String(SCRAMBLE_N))>=0 && play.scramble.length===SCRAMBLE_N;
   for(let k=0;k<400;k++) playAt(0.05);
   r.scrambleBatchDone = play.batch===null && play.moves===0 && !isSolved(facelets(play.state));
   r.timerAfterScramble = play.tRunning===true;
@@ -1098,10 +1114,18 @@ function selfTest(){
   r.userMoveCounted = play.moves===2 && play.history.length===2;
   const movesAtSolve=play.moves;
   doSolve();
-  r.solveQueued = play.batch==='solve' && play.queue.length>0 && play.queue.length<=22;
+  const queuedAtSolve=play.queue.length;
+  r.solveQueued = play.batch==='solve' && play.queue.length>0 && play.queue.length<=SCRAMBLE_N+2;
   for(let k=0;k<120;k++) playAt(0.05);
   r.solveRestores = isSolved(facelets(play.state)) && play.batch===null && play.history.length===0;
   r.solveNotCounted = play.moves===0 && movesAtSolve===2;
+  /* ===== 还原步骤公式：记号合法 / 步数与入队一致 / 可一键填入输入框复用 ===== */
+  const solveToks=play.solveText.split(' ');
+  r.solveFormulaText = play.solveText!=='' && solveToks.length>0 &&
+    solveToks.every(function(t){ return /^[UDLRFBMES](2|')?$/.test(t); });
+  r.solveFormulaMatchesQueue = solveToks.length===queuedAtSolve;
+  fx.value=''; handleUI('reuseSolve');
+  r.solveFormulaReuse = fx.value!=='' && fx.value===play.solveText;
   /* ===== 回归断言：还原三成因 / 计时收口 / 撤销计步 / 接口 / 教程隔离 ===== */
   r.solveClearsScramble = play.scramble.length===0 && play.scrambleText==='';
   queueMove(parseMove('R'),'test'); for(let k=0;k<20;k++) playAt(0.05);
@@ -1177,7 +1201,7 @@ window.__orbit = {
   formula(s){ fx.value=s; runFormula(); },
   get hud(){ return {open:ui.open,tab:ui.tab,shown:ui.shown,theme:ui.theme,explode:ui.explode,
     zoom:ui.zoom,moves:play.moves,timer:elapsedSec(),history:play.history.slice(),
-    scramble:play.scrambleText,btns:ui.btns.length}; },
+    scramble:play.scrambleText,solveFormula:play.solveText,btns:ui.btns.length}; },
   tut:{ open:tutOpen, close:tutClose, go:tutGo, get active(){ return tut.active; }, get step(){ return tut.step; },
         get btns(){ return tut.btns.slice(); }, steps:TUT.length }
 };
@@ -1199,5 +1223,12 @@ if(QP.get('theme')==='dark') applyTheme('dark');
 if(QP.get('explode')!==null) ui.explode=clamp(parseFloat(QP.get('explode'))||0,0,1);
 if(QP.get('scramble')==='1'){ doScramble(); play.anim=null; play.queue=[]; play.batch=null;
   for(let i=0;i<play.scramble.length;i++) applyMove(play.state,parseMove(play.scramble[i])); }
+/* 还原公式证据帧：真实走「打乱 → 两次转层 → 自动复原」，公式页落到已生成态（不注入假状态） */
+if(QP.get('solve')==='1'){ mode='play'; ui.shown=true; ui.open=true; ui.tab=1;
+  doScramble(); for(let k=0;k<400;k++) playAt(0.05);
+  queueMove(parseMove('R'),'test'); queueMove(parseMove('U'),'test');
+  for(let k=0;k<40;k++) playAt(0.05);
+  doSolve(); for(let k=0;k<400;k++) playAt(0.05);
+  play.anim=null; play.batch=null; setHint(); }
 /* 09 · D5：首屏 3 秒后淡入一次「点按画面接管」（证据帧 / 已接管过 / 已看过教程则不再打扰） */
 tapHintArm();
