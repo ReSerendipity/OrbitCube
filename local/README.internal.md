@@ -31,7 +31,7 @@ chrome --headless=new --disable-gpu --hide-scrollbars --window-size=1202,1080 \
 - 工具 HUD 参数（2026-11-12 新增）：`?tools=1&tab=<0|1|2>` 打开操作/公式/视图页、`?theme=dark` 深色、`?explode=<0..1>` 爆炸度、`?scramble=1` 直接落打乱态、`?solve=1` 真实跑「打乱→两次转层→自动复原」并停在公式页（出「还原公式」已生成态）、`?ui=1` 在证据帧强制显示 HUD。默认 `?t/?play/?rd/?tut/?test` 一律不渲染 HUD，保证演示画面零 UI。
 - 证据帧：`evidence/impl/hud_ops_wide.png`、`hud_formula_wide.png`、`hud_view_dark.png`、`hud_ops_tall.png`、`hud_formula_tall.png`、`demo_t13_zero_ui.png`。
 - 内置浏览器（Qoder in-app Browser）视口不可见时截图会返回 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，改走上面的 headless 路径。
-- headless `--window-size` 的 `innerWidth` 存在下限（实测最小约 512），**320/360 CSS 宽度必须在真机或 DevTools 设备模式复验**。
+- headless `--window-size` 的 `innerWidth` 存在下限（实测最小约 512）；320/360 CSS 宽度已用 Edge CDP 设备视口复验，真机/模拟器仍待复测。
 
 ## 4. 小工具包
 ```bash
@@ -54,7 +54,7 @@ python scripts/audit_minitool.py dist/orbitcube-minitool-1.1.0.zip
 | 片尾右图圆族旋转收拢 | ✅ 已复刻（WO-S07）：左右族绕 DIAG_C 逆时针旋转 36°、顶族固定，flyOut(16.85)→erase(18.0) easeIO；残留：参数为证据拟合非精确反解，shrink≈1.0（以旋转为主） |
 | 拖尾长度与源中的深色弧段成因 | ✅ 已辨清并复刻（WO-S18）：深色弧段=转层窗口内环带上的固定弧段色带，与色点 hop 无关；随转层进度渐显渐隐（源 f96 突增→f106 峰值→f112 消失），不透明绘制（sat 30~170）。实现为 `TRAIL_ARC` 环带弧段拖尾，角向区间取 hop 并集（外扩 6°）、径向 ±12px、颜色 `rgb(91,109,118)`；残留：hop 并集常覆盖全环（源 r218 实测 142.9°），实现为全环近似，长度偏大 |
 | 打乱序列与源逐帧对齐（原估约 10 步公式） | ✅ 已复刻（WO-B10）：实为 15 步、含 S/M/E 三个中层转，`SCRAMBLE` 由 16 个静置态反解唯一得出；16 静置态 facelet 0/864 误差、42 个无歧义槽位置口径 0 不符；时序改帧级转动窗口表 `SOLVE_WIN`（15 段 @30fps）替代等步长。L 簇 3 个贴纸坐标偏差已由 WO-S14 修正（`SLOTS.L[1]`/`L[4]`/`L[7]` → 实测圆心，偏差从 18.1/18.0/17.5px 降至 <0.1px）；剩余 R/F/B 各 3 个中间行槽位有 ~6px 既有偏差，在点半径容差内，颜色比对 864/864 全通过 |
-| 320/360 CSS 宽度与 Chrome 61 实测 | 待真机/模拟器 |
+| 320/360 CSS 宽度与 Chrome 61 实测 | 320/360 已用 Edge CDP 设备视口复验；Chrome 61 与真机/模拟器待测 |
 | 工具 HUD 真机/模拟器复测 | 待复测：2026-11-12 审查后两台 adb 设备均断连，本轮只在 Chrome headless 4 视口验证（46/46 全绿） |
 | 通用魔方求解器 | 不做：「还原」为「打乱 + 用户操作」逆序回放；从演示接管时直接复位并在 UI 如实提示 |
 | 官方 minitool 审计 + 上传 + 发布 | 属小红书流水线，需所有者授权与登录态 |

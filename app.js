@@ -330,7 +330,8 @@ function drawDiagram(ctx, d, view){
       if(p<=0) continue;
       if(p>=1){ drawDot(ctx,s[0],s[1],d.colors[i],1); continue; }
       const sp = stickerScreen(d,i,view); if(!sp) continue;
-      const dq = partInv('diag', sp[0], sp[1]);
+      const cp = partMap('cube', sp[0], sp[1]);
+      const dq = partInv('diag', cp[0], cp[1]);
       const a=[dq[0],dq[1]], b=s, c=[(a[0]+b[0])/2, (a[1]+b[1])/2 - 90];
       const q=bez(a,c,b,p);
       ctx.save(); ctx.beginPath(); ctx.arc(q[0],q[1],DOT_R*1.25,0,Math.PI*2);
@@ -374,23 +375,33 @@ function drawDiagram(ctx, d, view){
 
 /* ================= 可玩模式 ================= */
 const play = { state: baseState(), queue: [], anim: null, yaw:0, pitch:0, roll:0, moves:0, ringDrag:null, hover:null, lastSource:null,
-  history:[], scramble:[], scrambleText:'', solveText:'', batch:null, tStart:0, tElapsed:0, tRunning:false, roundActive:false };
+  history:[], scramble:[], scrambleText:'', solveText:'', batch:null, tStart:0, tElapsed:0, tRunning:false, roundActive:false,
+  review:[], reviewIndex:0, reviewActive:false };
 function elapsedSec(){ return play.tRunning ? play.tElapsed+(performance.now()-play.tStart)/1000 : play.tElapsed; }
 function startTimer(){ if(play.tRunning) return; play.tElapsed=0; play.tStart=performance.now(); play.tRunning=true; play.roundActive=true; }
 function stopTimer(){ play.tElapsed=elapsedSec(); play.tRunning=false; }
 function resetTimer(){ play.tElapsed=0; play.tStart=0; play.tRunning=false; }
 /* 本局收口：停表 + 清「打乱 + 操作」记录，避免残留 scramble 污染下一轮还原/复位 */
-function endRound(){ stopTimer(); play.roundActive=false; play.history=[]; play.scramble=[]; play.scrambleText=''; }
+function endRound(){ stopTimer(); play.roundActive=false; play.review=play.scramble.concat(play.history); play.reviewIndex=play.review.length;
+  play.history=[]; play.scramble=[]; play.scrambleText=''; }
 function playAt(dt){
   if(!play.anim && play.queue.length){ const mv=play.queue.shift();
     const before=facelets(play.state); const after=facelets(applyMove(cloneState(play.state),mv));
     const ph=pairHops(before,after); play.anim={mv:mv, prog:0, before:before, after:after, hops:ph.hops, left:ph.left, arrived:ph.arrived}; }
   if(play.anim){ play.anim.prog += dt/(play.batch?0.10:0.3);
-    if(play.anim.prog>=1){ applyMove(play.state, play.anim.mv); if(!play.batch && !play.anim.mv.undo) play.moves++; play.anim=null;
+    if(play.anim.prog>=1){ const done=play.anim; applyMove(play.state, done.mv);
+      if(done.mv.undo){
+        if(done.mv.undoIndex!==undefined && play.history[done.mv.undoIndex]===done.mv.undoTok) play.history.splice(done.mv.undoIndex,1);
+        else { const at=play.history.lastIndexOf(done.mv.undoTok); if(at>=0) play.history.splice(at,1); }
+        play.moves=Math.max(0,play.moves-1);
+      } else if(done.mv.review){
+        play.reviewIndex=clamp(play.reviewIndex+(done.mv.reviewDir||1),0,play.review.length);
+      } else if(!play.batch) play.moves++;
+      play.anim=null;
       if(!play.batch && play.roundActive && isSolved(facelets(play.state))){ stopTimer();
         const n=play.moves, t=play.tElapsed; endRound();
         showToast('已还原 · '+n+' 步 · '+t.toFixed(2)+'s'); } } }
-  if(play.batch && !play.anim && !play.queue.length){ const b=play.batch; play.batch=null;
+  if(play.batch && !play.reviewActive && !play.anim && !play.queue.length){ const b=play.batch; play.batch=null;
     if(b==='scramble') startTimer();
     else if(b==='solve'){ play.moves=0; endRound(); showToast('已自动复原 · 可继续练习'); } }
   const st=play.state; const colors=play.anim?play.anim.before:facelets(st);
@@ -398,7 +409,8 @@ function playAt(dt){
     cubeScale:1, cubeAlpha:1, ringProg:new Array(9).fill(1), flyIn:null, flyOut:null, showDots:true,
     spin:{yaw:play.yaw,pitch:play.pitch,roll:play.roll}, moveCount:play.moves, solvedNow:isSolved(colors), black:false,
     ringDrag:play.ringDrag, hover:play.hover, labels:true, explode:ui.explode,
-    timer:elapsedSec(), solved:isSolved(facelets(st)), historyLen:play.history.length };
+    timer:elapsedSec(), solved:isSolved(facelets(st)), historyLen:play.history.length,
+    review:play.reviewActive?{index:play.reviewIndex,total:play.review.length}:null };
 }
 
 /* ================= BGM（纯 WebAudio 合成，默认关） ================= */
@@ -440,7 +452,7 @@ function resize(){ dpr=window.devicePixelRatio||1; cv.width=innerWidth*dpr; cv.h
   scl=Math.min(innerWidth/L.w, innerHeight/L.h); ox=(innerWidth-L.w*scl)/2; oy=(innerHeight-L.h*scl)/2;
   /* 13 设计 px 在当前 scl 下会只剩 9.05 屏幕 px；系数按「正文 13px → 约 13 屏幕 px」反推，
    * 并向上取整，保证 12/13/14/15 设计 px 的 HUD 文字在 390 下都 ≥12 屏幕 px。 */
-  HS = L===LAYOUT.tall ? Math.min(1.45, Math.max(1, 13/(13*scl))) : 1;
+  HS = L===LAYOUT.tall ? Math.min(1.9, Math.max(1, 1/scl)) : 1;
   L.cube.s=ui.zoom; }
 const LAYOUT = {
   wide: { w:DW, h:DH, cube:{tx:CUBE_C.x, ty:CUBE_C.y, s:1}, diag:{tx:DIAG_C.x, ty:DIAG_C.y, s:1} },
@@ -490,7 +502,7 @@ addEventListener('keydown', e => {
 });
 function enterPlay(withTut){ play.state=cloneState(demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end).state);
   play.anim=null; play.queue=[]; play.ringDrag=null; play.batch=null; play.moves=0;
-  play.history=[]; play.scramble=[]; play.scrambleText=''; resetTimer();
+  play.history=[]; play.scramble=[]; play.scrambleText=''; play.review=[]; play.reviewIndex=0; play.reviewActive=false; resetTimer();
   mode='play'; setHint(); tapHintHide(true);
   if(withTut!==false && !tut.seen && qpT===null){ tutOpen(0); } }
 function designPt(e){ return [(e.clientX-ox)/scl, (e.clientY-oy)/scl]; }
@@ -722,7 +734,7 @@ function queueMove(mv,src){
   play.queue.push(mv); play.lastSource=src||'ui';
   play.solveText='';   /* 新的手动/公式操作使上一份还原公式失效，避免文案说谎 */
   const tok=moveToken(mv); if(tok) play.history.push(tok);
-  if(!play.roundActive) startTimer();
+  if(!play.roundActive){ play.review=[]; play.reviewIndex=0; startTimer(); }
   return true; }
 /* 打乱步数单一来源：文案、断言、还原队列上限全部由此派生，不得再写死数字 */
 const SCRAMBLE_N = 20;
@@ -738,15 +750,18 @@ function doScramble(){ if(guardExplode()) return;
   const toks=randomScramble(SCRAMBLE_N);
   play.state=makeCubies(); play.anim=null; play.queue=toks.map(parseMove);
   play.history=[]; play.scramble=toks.slice(); play.scrambleText=toks.join(' '); play.solveText='';
+  play.review=[]; play.reviewIndex=0; play.reviewActive=false;
   play.moves=0; resetTimer(); play.roundActive=false; play.batch='scramble';
   showToast(scrambleToastText(toks.length)); }
 function doReset(){ if(guardExplode()) return;
   const st=makeCubies(); for(let i=0;i<play.scramble.length;i++) applyMove(st,parseMove(play.scramble[i]));
   play.state=st; play.anim=null; play.queue=[]; play.batch=null; play.history=[]; play.solveText='';
+  play.review=[]; play.reviewIndex=0; play.reviewActive=false;
   play.moves=0; resetTimer(); play.roundActive=false; showToast(play.scramble.length?'已回到本局打乱起点':'已回到复原态'); }
 function toSolved(){ if(guardExplode()) return;
   play.state=makeCubies(); play.anim=null; play.queue=[]; play.batch=null;
-  play.history=[]; play.scramble=[]; play.scrambleText=''; play.solveText=''; play.moves=0; resetTimer(); play.roundActive=false;
+  play.history=[]; play.scramble=[]; play.scrambleText=''; play.solveText=''; play.review=[]; play.reviewIndex=0; play.reviewActive=false;
+  play.moves=0; resetTimer(); play.roundActive=false;
   showToast('已复原 · 可点「打乱」开始新一局'); }
 function doSolve(){ if(guardExplode()) return;
   if(play.batch){ showToast('正在打乱/还原，稍候'); return; }
@@ -760,12 +775,35 @@ function doSolve(){ if(guardExplode()) return;
   play.queue=play.queue.concat(simp.map(parseMove)); play.batch='solve';
   showToast('正在自动复原 · '+simp.length+' 步'+(seq.length!==simp.length?'（已化简 '+seq.length+'→'+simp.length+'）':'')+' · 还原公式见「公式」页'); }
 function undoMove(){ if(guardExplode()||play.batch) return;
-if(!play.history.length){ showToast('没有可撤销的操作'); return; }
-/* 撤销 = 从历史移除该步 + 入队其逆操作；逆步不得写回历史，否则 doSolve 的
- * 「打乱 + 历史」逆序反解会被恒等对消，导致撤销后还原失效（P1） */
-const tok=play.history.pop(), inv=inverseToken(tok);
-const mv=parseMove(inv); mv.undo=true; play.queue.push(mv); play.solveText='';
-play.moves=Math.max(0,play.moves-1); play.lastSource='undo'; showToast('撤销 '+tok); }
+  if(!play.history.length){ showToast('没有可撤销的操作'); return; }
+  const pending={};
+  if(play.anim&&play.anim.mv.undo) pending[play.anim.mv.undoIndex]=true;
+  for(const queued of play.queue) if(queued.undo) pending[queued.undoIndex]=true;
+  let idx=play.history.length-1; while(idx>=0&&pending[idx]) idx--;
+  if(idx<0){ showToast('没有更多可撤销的操作'); return; }
+  /* 历史在逆步完成时移除，确保待执行队列与 doSolve 仍看到同一逻辑序列。 */
+  const tok=play.history[idx], inv=inverseToken(tok);
+  const mv=parseMove(inv); mv.undo=true; mv.undoIndex=idx; mv.undoTok=tok;
+  play.queue.push(mv); play.solveText=''; play.lastSource='undo'; showToast('撤销 '+tok); }
+function startReview(){ if(guardExplode()) return;
+  if(play.batch||play.anim||play.queue.length){ showToast('请先等待当前操作完成'); return; }
+  const toks=play.review.length?play.review.slice():play.scramble.concat(play.history);
+  if(!toks.length){ showToast('还没有可回放的步骤'); return; }
+  play.review=toks; play.reviewIndex=0; play.reviewActive=true; play.batch='replay';
+  play.state=makeCubies(); play.anim=null; play.queue=[]; play.history=[]; play.scramble=[]; play.scrambleText=''; play.solveText='';
+  play.moves=0; resetTimer(); play.roundActive=false; showToast('步骤回放 · 共 '+toks.length+' 步'); }
+function reviewStep(dir){ if(!play.reviewActive){ showToast('请先点「回放」'); return; }
+  if(play.anim||play.queue.length){ showToast('回放进行中，稍候'); return; }
+  if(dir>0){
+    if(play.reviewIndex>=play.review.length){ showToast('已到回放末尾'); return; }
+    const mv=parseMove(play.review[play.reviewIndex]); mv.review=true; mv.reviewDir=1; play.queue.push(mv);
+  } else {
+    if(play.reviewIndex<=0){ showToast('已到回放起点'); return; }
+    const mv=parseMove(inverseToken(play.review[play.reviewIndex-1])); mv.review=true; mv.reviewDir=-1; play.queue.push(mv);
+  } }
+function exitReview(){ if(!play.reviewActive) return;
+  play.reviewActive=false; play.batch=null; play.queue=[]; play.anim=null; play.history=[]; play.scramble=[]; play.scrambleText=''; play.solveText='';
+  play.moves=0; resetTimer(); play.roundActive=false; showToast('已退出回放'); }
 function runFormula(){ const raw=fx.value.replace(/^\s+|\s+$/g,'');
   if(!raw){ showToast('请先输入公式'); return; }
   if(guardExplode()) return;
@@ -791,7 +829,7 @@ function syncField(){
   fx.style.display='block';
   fx.style.left=(ox+f.x*scl)+'px'; fx.style.top=(oy+topD*scl)+'px';
   fx.style.width=(f.w*scl)+'px'; fx.style.height=(f.h*scl)+'px';
-  fx.style.fontSize=(15*clamp(scl,0.7,1.2))+'px'; }
+  fx.style.fontSize=(hudPx(15)*scl)+'px'; }
 function uiText(c2,s,x,y,size,col,align){ c2.font='600 '+hudPx(size)+'px sans-serif'; c2.fillStyle=col||TEXT2;
   c2.textAlign=align||'left'; c2.fillText(s,x,y); c2.textAlign='left'; }
 function uiBtn(c2,id,label,x,y,w,h,opt){
@@ -834,6 +872,11 @@ function drawTabOps(c2,x,y,w){
   const bw2=(w-16)/3;
   const more=[['undo','撤销 Z'],['solved','复原'],['theme','主题']];
   for(let i=0;i<3;i++) uiBtn(c2,more[i][0],more[i][1],x+i*(bw2+8),yy,bw2,bh,{});
+  yy+=bh+10;
+  uiBtn(c2,'review','回放',x,yy,bw,bh,{});
+  uiBtn(c2,'reviewPrev','上一步',x+bw+8,yy,bw,bh,{});
+  uiBtn(c2,'reviewNext','下一步',x+2*(bw+8),yy,bw,bh,{});
+  uiBtn(c2,'reviewExit','退出回放',x+3*(bw+8),yy,bw,bh,{});
   yy+=bh+26;
   uiText(c2,'层转动（点击 = 转 90°，带撇 = 逆向）',x,yy,14,MUTED); yy+=12;
   const kw=(w-24)/4,kh=46;
@@ -928,7 +971,7 @@ function drawHUD(c2,d){
   c2.beginPath(); rr(c2,barX,barY,barW,barH,12);
   c2.fillStyle=PANEL; c2.fill(); c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
   uiChip(c2,d.solved?'已还原':'未还原',barX+12,barY+10,96,32,d.solved?'#2e7d5b':'#c07a1e');
-  uiText(c2,'步数 '+play.moves,barX+120,barY+32,15,TEXT2);
+  uiText(c2,d.review?('回放 '+d.review.index+'/'+d.review.total):('步数 '+play.moves),barX+120,barY+32,15,TEXT2);
   uiText(c2,'计时 '+d.timer.toFixed(2),barX+228,barY+32,15,TEXT2);
   if(W>900&&play.scrambleText){ const a=play.scrambleText.split(' ');
     const s=a.slice(0,12).join('  ')+(a.length>12?'  …':'');
@@ -945,7 +988,7 @@ function drawHUD(c2,d){
   c2.lineWidth=2; c2.strokeStyle=CARD_LINE; c2.stroke();
   const tabs=['操作','公式','视图'],tbw=(pw-36)/3;
   for(let i=0;i<3;i++) uiBtn(c2,'tab',tabs[i],px+18+i*tbw,py+14,tbw-8,38,{on:ui.tab===i,arg:i});
-  const cx=px+20,cy=py+62,cw=pw-40,CONTENT_H=[540,700,540].map(h=>Math.round(h*HS));
+  const cx=px+20,cy=py+62,cw=pw-40,CONTENT_H=[600,700,540].map(h=>Math.round(h*HS));
   ui.scrollMax=Math.max(0,CONTENT_H[ui.tab]-(ph-84));
   if(ui.scroll>ui.scrollMax) ui.scroll=ui.scrollMax;
   ui.contentStart=ui.btns.length;
@@ -968,8 +1011,8 @@ if(tall&&ui.panel) ty=Math.max(76,ui.panel.y-56);
 /* 按实测文本宽度定盒宽与字号：中英混排时 len*15 会低估，白字溢出深色盒后
  * 在浅底上几乎不可见（「素材与许可」长 toast 实测溢出）；盒宽上限 W-40，
  * 超宽时逐级缩字号（16→11）直到装得下 */
-let fs=16,tw=0;
-for(;fs>=11;fs--){ c2.font='600 '+fs+'px sans-serif'; tw=44+c2.measureText(ui.toast).width; if(tw<=W-40) break; }
+let fs=hudPx(16),tw=0,minFs=hudPx(11);
+for(;fs>=minFs;fs--){ c2.font='600 '+fs+'px sans-serif'; tw=44+c2.measureText(ui.toast).width; if(tw<=W-40) break; }
 tw=Math.min(W-40,tw); const tx=(W-tw)/2;
 c2.beginPath(); rr(c2,tx,ty,tw,46,12);
 c2.fillStyle=ui.theme==='dark'?'rgba(230,235,230,0.94)':'rgba(43,43,40,0.92)'; c2.fill();
@@ -1000,6 +1043,10 @@ function handleUI(id,arg){
     case 'view': resetView(); break;
     case 'viewFront': setViewFront(); break;
     case 'undo': undoMove(); break;
+    case 'review': startReview(); break;
+    case 'reviewPrev': reviewStep(-1); break;
+    case 'reviewNext': reviewStep(1); break;
+    case 'reviewExit': exitReview(); break;
     case 'solved': toSolved(); break;
     case 'theme': applyTheme(ui.theme==='dark'?'light':'dark'); showToast('已切换主题'); break;
     case 'themeLight': applyTheme('light'); break;
@@ -1045,9 +1092,10 @@ function selfTest(){
   r.inputSpace = mode==='play';
   const q0=play.queue.length; dispatchEvent(new KeyboardEvent('keydown',{key:'u',bubbles:true}));
   r.inputKey = play.queue.length===q0+1;
-  const y0=play.yaw; cv.dispatchEvent(new PointerEvent('pointerdown',{clientX:100,clientY:100,bubbles:true}));
-  cv.dispatchEvent(new PointerEvent('pointermove',{clientX:160,clientY:120,bubbles:true}));
-  cv.dispatchEvent(new PointerEvent('pointerup',{clientX:160,clientY:120,bubbles:true}));
+  const y0=play.yaw, viewPt=L===LAYOUT.tall?pt(40,90):pt(100,100);
+  cv.dispatchEvent(new PointerEvent('pointerdown',{clientX:viewPt.clientX,clientY:viewPt.clientY,bubbles:true}));
+  cv.dispatchEvent(new PointerEvent('pointermove',{clientX:viewPt.clientX+60,clientY:viewPt.clientY+20,bubbles:true}));
+  cv.dispatchEvent(new PointerEvent('pointerup',{clientX:viewPt.clientX+60,clientY:viewPt.clientY+20,bubbles:true}));
   r.inputDrag = Math.abs(play.yaw-y0)>0.1;
   const q1=play.queue.length; const cp=ptc(CUBE_C.x,CUBE_C.y), cx=cp.clientX, cy=cp.clientY;
   cv.dispatchEvent(new PointerEvent('pointerdown',{clientX:cx,clientY:cy,bubbles:true}));
@@ -1118,6 +1166,7 @@ function selfTest(){
   r.solveQueued = play.batch==='solve' && play.queue.length>0 && play.queue.length<=SCRAMBLE_N+2;
   for(let k=0;k<120;k++) playAt(0.05);
   r.solveRestores = isSolved(facelets(play.state)) && play.batch===null && play.history.length===0;
+  r.reviewCapturedOnSolve = play.review.length>0 && play.reviewIndex===play.review.length;
   r.solveNotCounted = play.moves===0 && movesAtSolve===2;
   /* ===== 还原步骤公式：记号合法 / 步数与入队一致 / 可一键填入输入框复用 ===== */
   const solveToks=play.solveText.split(' ');
@@ -1144,6 +1193,23 @@ function selfTest(){
   queueMove(parseMove('R'),'test'); for(let k=0;k<20;k++) playAt(0.05);
   const mvBefore=play.moves; undoMove(); for(let k=0;k<20;k++) playAt(0.05);
   r.undoDecrements = play.moves===mvBefore-1;
+  play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.history=[]; play.scramble=[]; play.scrambleText='';
+  play.moves=0; resetTimer(); play.roundActive=false; play.review=[]; play.reviewIndex=0; play.reviewActive=false;
+  queueMove(parseMove('U'),'test'); queueMove(parseMove('R'),'test'); undoMove(); undoMove();
+  for(let k=0;k<80;k++) playAt(0.05);
+  r.queuedUndoNetZero = isSolved(facelets(play.state)) && play.moves===0 && play.history.length===0;
+  play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.history=[]; play.scramble=[]; play.scrambleText='';
+  play.moves=0; resetTimer(); play.roundActive=false; play.review=[]; play.reviewIndex=0; play.reviewActive=false;
+  queueMove(parseMove('U'),'test'); queueMove(parseMove('R'),'test'); for(let k=0;k<40;k++) playAt(0.05);
+  startReview();
+  r.reviewStarts = play.reviewActive && play.reviewIndex===0 && play.review.length===2 && isSolved(facelets(play.state));
+  reviewStep(1); for(let k=0;k<12;k++) playAt(0.05);
+  r.reviewNext = play.reviewIndex===1 && !isSolved(facelets(play.state));
+  reviewStep(1); for(let k=0;k<12;k++) playAt(0.05);
+  r.reviewEnd = play.reviewIndex===2;
+  reviewStep(-1); for(let k=0;k<12;k++) playAt(0.05);
+  r.reviewPrev = play.reviewIndex===1;
+  exitReview(); r.reviewExit = !play.reviewActive && play.batch===null;
   /* ===== P1 回归：撤销后还原（组合路径，覆盖「打乱→复位→U,U→撤销→还原」） ===== */
   play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.history=[];
   play.scramble=[]; play.scrambleText=''; play.moves=0; resetTimer(); play.roundActive=false;
@@ -1180,7 +1246,7 @@ function selfTest(){
   r.hudHit = !!hb && uiHitLayer(hb.x+4,hb.y+4)===true;
   /* 复位到干净现场，避免影响后续取证帧 */
   play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.moves=0;
-  play.history=[]; play.scramble=[]; play.scrambleText=''; resetTimer();
+  play.history=[]; play.scramble=[]; play.scrambleText=''; play.review=[]; play.reviewIndex=0; play.reviewActive=false; resetTimer();
   ui.open=false; ui.panel=null; ui.tab=0; ui.explode=0; setZoom(1); applyTheme('light'); fx.value='';
   mode='demo';
   return r;
@@ -1197,11 +1263,13 @@ window.__orbit = {
   tools(v){ ui.shown=true; mode='play'; ui.open=(v!==false); setHint(); },
   tab(i){ ui.tab=i; },
   scramble:doScramble, solve:doSolve, reset:doReset, toSolved:toSolved, undo:undoMove,
+  review:startReview, reviewStep:reviewStep, reviewExit:exitReview,
   theme:applyTheme, explode(v){ ui.explode=clamp(v,0,1); }, zoom:setZoom,
   formula(s){ fx.value=s; runFormula(); },
   get hud(){ return {open:ui.open,tab:ui.tab,shown:ui.shown,theme:ui.theme,explode:ui.explode,
     zoom:ui.zoom,moves:play.moves,timer:elapsedSec(),history:play.history.slice(),
-    scramble:play.scrambleText,solveFormula:play.solveText,btns:ui.btns.length}; },
+    scramble:play.scrambleText,solveFormula:play.solveText,btns:ui.btns.length,
+    review:play.reviewActive?{index:play.reviewIndex,total:play.review.length}:null,reviewLen:play.review.length}; },
   tut:{ open:tutOpen, close:tutClose, go:tutGo, get active(){ return tut.active; }, get step(){ return tut.step; },
         get btns(){ return tut.btns.slice(); }, steps:TUT.length }
 };

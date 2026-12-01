@@ -13,7 +13,7 @@
         opacity:0;transition:opacity .3s}
   #hint.on{opacity:1}
   /* 09 · D5 首屏接管提示：3 秒后淡入一次，首次接管后永久消失；不拦截任何手势 */
-  #tap-hint{position:fixed;left:50%;top:max(20px,env(safe-area-inset-top));transform:translate(-50%,-6px);
+  #tap-hint{position:fixed;left:50%;top:20px;top:calc(20px + env(safe-area-inset-top));transform:translate(-50%,-6px);
         padding:9px 18px;border-radius:999px;border:1px solid #d8d2c4;background:rgba(255,253,246,.94);color:#3a3730;
         font:600 13px/1.4 -apple-system,"Segoe UI",Arial,sans-serif;letter-spacing:.08em;white-space:nowrap;
         box-shadow:0 8px 24px rgba(43,43,40,.14);opacity:0;pointer-events:none;

@@ -26,7 +26,10 @@ import sys
 import json
 import math
 import argparse
+import hashlib
+import shutil
 import subprocess
+from datetime import datetime, timezone
 
 import numpy as np
 import cv2
@@ -36,7 +39,9 @@ VID = os.environ.get("LOCAL_SOURCE_VIDEO_PATH")
 if not VID:
     raise SystemExit("请先设 LOCAL_SOURCE_VIDEO_PATH 指向本地源视频（不入库）")
 OUT = os.path.join(ROOT, "evidence", "impl")
-CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+CHROME = os.environ.get("CHROME_PATH") or shutil.which("chrome") or shutil.which("msedge")
+if not CHROME:
+    raise SystemExit("未找到 Chrome/Edge；请设置 CHROME_PATH")
 URL = "file:///" + os.path.join(ROOT, "index.html").replace(os.sep, "/") + "?t="
 FPS = 30.0
 
@@ -164,12 +169,25 @@ def trail_only(img):
 
 
 def shot(t, path):
-    subprocess.run(
-        [CHROME, "--headless", "--disable-gpu", "--no-first-run",
-         "--no-default-browser-check", "--disable-extensions",
-         "--window-size=1202,1080", "--virtual-time-budget=6000",
-         "--screenshot=" + path, URL + f"{t:.3f}"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    tmp = path + ".tmp"
+    try:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        proc = subprocess.run(
+            [CHROME, "--headless", "--disable-gpu", "--no-first-run",
+             "--no-default-browser-check", "--disable-extensions",
+             "--window-size=1202,1080", "--virtual-time-budget=6000",
+             "--screenshot=" + tmp, URL + f"{t:.3f}"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+        if proc.returncode != 0:
+            raise RuntimeError("Chrome 截图失败: " + proc.stderr.strip())
+        if not os.path.isfile(tmp) or os.path.getsize(tmp) == 0:
+            raise RuntimeError("Chrome 未写出有效截图: " + tmp)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
 def read_frame(idx):
@@ -186,8 +204,12 @@ def main():
     args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
 
+    with open(os.path.join(ROOT, "app.js"), "rb") as fp:
+        app_sha256 = hashlib.sha256(fp.read()).hexdigest()
     metrics = {"criterion": "30<sat<170 & val>60 & dist_to_nearest_slot_center>20px",
-               "box": BOX, "rings": [list(r) for r in RINGS], "samples": {}}
+               "box": BOX, "rings": [list(r) for r in RINGS], "samples": {},
+               "provenance": {"generatedAt": datetime.now(timezone.utc).isoformat(),
+                              "appSha256": app_sha256, "browser": os.path.basename(CHROME)}}
 
     print("=" * 74)
     print("WO-S18 拖尾/深色弧段量化（源 vs 实现）")
