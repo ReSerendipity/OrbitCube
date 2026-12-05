@@ -1063,7 +1063,7 @@ function handleUI(id,arg){
     case 'reuseSolve': fx.value=play.solveText;
       showToast(play.solveText?('已填入还原公式 · '+play.solveText.split(' ').length+' 步'):'还没有还原公式，先点「还原」'); break;
     case 'lib': fx.value=LIB[arg].seq; runFormula(); break;
-    case 'credits': showToast('素材与许可：代码与原创素材 MIT（ReSerendipity）· 详见 CREDITS.md',4000); break;
+    case 'credits': showToast('素材与许可：代码与原创素材 MIT（ReSerendipity）· 详见 docs/CREDITS.md',4000); break;
   } }
 
 /* ================= 验收钩子 ================= */

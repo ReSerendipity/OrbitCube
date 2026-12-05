@@ -4,7 +4,10 @@ WO-S14 evidence script: measure L-cluster slot positions from source video
 and verify the corrected SLOTS coordinates against 16 hold states.
 
 Usage:
-    python wo_s14_evidence.py
+    python wo_s14_evidence.py --video <本地源视频路径>
+    LOCAL_SOURCE_VIDEO_PATH=<本地源视频路径> python wo_s14_evidence.py
+
+源视频不入库；--video 优先于 LOCAL_SOURCE_VIDEO_PATH，二者都未提供时清晰退出。
 
 Outputs:
     - prints per-slot deviation table (old vs new vs measured)
@@ -12,13 +15,17 @@ Outputs:
     - saves evidence images to ../evidence/impl/
 """
 
-import cv2
-import numpy as np
+import argparse
 import json
 import os
 import sys
 
-VID = r"C:\Users\Doro\Downloads\欧柚芷的抖音 - 抖音_3.mp4"
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+VID = None
 FPS = 30
 HOLDS = [
     (2.60, 3.17), (3.77, 3.93), (4.40, 4.70), (5.10, 5.40),
@@ -38,7 +45,7 @@ def hexrgb(h):
     return np.array([(n >> 16) & 255, (n >> 8) & 255, n & 255], np.float32)
 
 
-PAL3 = np.array([hexrgb(PALETTE[k]) for k in FACES], np.float32)
+PAL3 = np.array([hexrgb(PALETTE[k]) for k in FACES], np.float32) if np is not None else None
 
 
 def classify(rgb):
@@ -144,6 +151,27 @@ def read_rgb(bgr, x, y, r=3):
 
 
 def main():
+    global VID
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--video",
+        default=os.environ.get("LOCAL_SOURCE_VIDEO_PATH"),
+        help="本地源视频路径；也可用 LOCAL_SOURCE_VIDEO_PATH 提供（不入库）",
+    )
+    args = parser.parse_args()
+    if not args.video:
+        parser.error("必须通过 --video 或 LOCAL_SOURCE_VIDEO_PATH 指定本地源视频路径")
+    VID = os.path.abspath(os.path.expanduser(args.video))
+    if not os.path.isfile(VID):
+        raise SystemExit(f"源视频不存在或不是文件: {VID}")
+    if np is None:
+        raise SystemExit("缺少 numpy，无法分析视频帧；请先准备 evidence 脚本依赖。")
+
+    try:
+        import cv2
+    except ImportError as exc:
+        raise SystemExit("缺少 OpenCV（cv2），无法读取源视频；请先准备 evidence 脚本依赖。") from exc
+
     print("=" * 70)
     print("WO-S14 L-cluster slot correction evidence")
     print("=" * 70)

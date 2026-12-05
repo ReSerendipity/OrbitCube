@@ -15,7 +15,7 @@
 | [chayapolsuriyajan-stack/rubiks-graph-wallpaper](https://github.com/chayapolsuriyajan-stack/rubiks-graph-wallpaper) | chayapolsuriyajan-stack | MIT | 描圆动效 |
 | [malaamorsy/rubik-s-graph](https://github.com/malaamorsy/rubik-s-graph) | malaamorsy | MIT | 贴纸环图形态 |
 
-- 原作「The Math Flow」（抖音作者「欧柚芷」发布的 19.7s 演示视频）**未开源**。本作品仅以其视频画面作几何/配色测量参照（见 `docs/01_视频内容分析报告.md` 与 `evidence/`），**未复制其任何代码或素材**。
+- 原作「The Math Flow」（抖音作者「欧柚芷」发布的 19.7s 演示视频）**未开源**。本作品仅以其视频画面作几何/配色测量参照（见 [`01_视频内容分析报告.md`](01_视频内容分析报告.md) 与 [`../evidence/`](../evidence/)），**未复制其任何代码或素材**。
 
 ## 字体
 
@@ -35,4 +35,4 @@
 ## 说明
 
 - 第三方仓库保持其原有许可；MIT 发布仅适用于本作品自身的代码、数据与原创素材。
-- 检索与「轮子判定」的完整过程见 `docs/03_GitHub检索与轮子判定报告.md`。
+- 检索与「轮子判定」的完整过程见 [`03_GitHub检索与轮子判定报告.md`](03_GitHub检索与轮子判定报告.md)。

@@ -59,7 +59,7 @@ python scripts/audit_minitool.py dist/orbitcube-minitool-1.1.0.zip
 
 ## 来源与许可
 - 本作品代码、几何/调色板常量、文案与音效（含 `assets/` 封面与图标）以 **MIT License** 发布，见仓库根目录 `LICENSE`（Copyright © 2026 ReSerendipity）。
-- 素材 / 字体 / 代码来源清单见 `CREDITS.md`；应用内「工具面板 → 视图 → 素材与许可」入口可离线查看摘要。
+- 素材 / 字体 / 代码来源清单见 [`docs/CREDITS.md`](docs/CREDITS.md)；应用内「工具面板 → 视图 → 素材与许可」入口可离线查看摘要。
 - 几何/调色板常量来自源视频帧内实测（`evidence/slots_ordered.json`），非任何仓库代码。
 - 检索结论：原作未开源；同款形态存在 MIT 独立复刻（dedene/jevspin、chayapolsuriyajan-stack/rubiks-graph-wallpaper 等），仅借鉴其「面→环交点、转层=弧滑+拖尾」语义与形态确认，**未复制任何代码**，故无 license 携带义务；详见 docs/03。
 - 音频为纯 WebAudio 合成，未搬运源音轨。
