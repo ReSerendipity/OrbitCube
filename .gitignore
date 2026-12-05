@@ -1,6 +1,9 @@
-# §13.1 统一 ignore 模板（两条）；本仓为私有仓，local/README.internal.md 按 §8 私有仓例外
-# 已用 git add -f 主动跟踪入库作备份，ignore 不影响已跟踪文件。
-/local/      # 仅本地容器：内部说明、agent 上下文、实验记录、纯历史（§13.1）
+# ADR-0019：local/README.internal.md 仅本地；仅两份自进化台账反包含入库。
+/local/*
+!/local/agents/
+/local/agents/*
+!/local/agents/GOTCHAS.md
+!/local/agents/REVISION_LOG.md
 AGENTS.md    # §7 家族（无斜线模式，匹配任意深度）
 
 # 治理与内版说明仅本地保留（仓库治理约定，勿入库）
