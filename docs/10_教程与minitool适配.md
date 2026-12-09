@@ -29,7 +29,7 @@
 | 体积 | zip 14.8 KB（上限 10 MiB，建议 ≤2 MiB）；`index.html` 在 zip 根 |
 
 自审：`scripts/audit_minitool.py`（本地零依赖，目录与 zip 双跑）→ **VERDICT=PASS**。
-打包：`python scripts/build_minitool.py 1.1.0` → `minitool-build/` + `dist/orbitcube-minitool-1.1.0.zip`。
+打包：`python scripts/build_minitool.py <版本号>` → `minitool-build/` + `dist/orbitcube-minitool-<版本号>.zip`。
 官方 `audit_artifact.mjs/.py` 需从上传页下载 `minitool-zip-builder`，本脚本只是前置自检，**不替代官方审计**。
 
 ## 3. 手机竖屏适配（教程之外的可用性前提）
@@ -37,8 +37,8 @@
 - 横屏维持原 1202×1080 并排布局，视觉常量不变（实测魔方包围盒换算回设计坐标 x104–504，与源视频 x95–520 对齐，无回归）。
 
 ## 4. 验证
-`index.html?test=1` 在 4 组视口各 **28 项断言全绿**（含教程 5 项：开启/步骤0/实操自动进阶/按钮命中/关闭）。
-> 2026-11-12 补记：工具 HUD 补全后自检扩至 **46 项**（新增 18 项），4 组视口复跑仍全绿；本节的 28 项为当时的历史记录，现行判据以 `docs/minitool-release-checklist.md` 为准。
+`index.html?test=1` 在 4 组视口各 **68 项结果全绿**（67 个布尔断言 + 1 个布局诊断；含教程 5 项：开启/步骤0/实操自动进阶/按钮命中/关闭）。
+> 2026-11-12 补记：工具 HUD 补全后自检从 28 扩到 46（新增 18 项）；2026-12-09 再扩到 68（布局/参数/触屏/主题 22 项）。本节的 28/46 为历史记录，现行判据以 `docs/minitool-release-checklist.md` 为准。
 - 1180×982 wide、512×746 tall、512×642 tall、512×470 wide。
 - 页面 console 无 `Uncaught`（仅 Chrome 自身扩展注册噪声）。
 

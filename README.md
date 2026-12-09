@@ -42,7 +42,7 @@
 ```bash
 python scripts/build_minitool.py <版本号>   # → minitool-build/ 与 dist/orbitcube-minitool-<版本号>.zip
 python scripts/audit_minitool.py ./minitool-build
-python scripts/audit_minitool.py dist/orbitcube-minitool-1.1.0.zip
+python scripts/audit_minitool.py dist/orbitcube-minitool-<版本号>.zip
 ```
 容器合规改造与未实测项见 `docs/10_教程与minitool适配.md`（官方 `audit_artifact` 仍需从上传页下载后跑一次；Chrome 61 与真机/模拟器未实测，320/360 CSS 宽度已复验）。
 

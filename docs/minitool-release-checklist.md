@@ -30,7 +30,7 @@
 ## 二、自动检查
 
 - [ ] **2.1 `selfTest()` 全绿**
-  - 通过判据：在 4 组视口（1180×982 wide、512×746 tall、512×642 tall、512×470 wide）分别以 `index.html?test=1` 运行，`document.title` 显示 68 项断言全绿；页面 console 无 `Uncaught`。
+  - 通过判据：在 4 组视口（1180×982 wide、512×746 tall、512×642 tall、512×470 wide）分别以 `index.html?test=1` 运行，`document.title` 显示 68 项结果，其中 67 个布尔断言全真、布局诊断符合预期；页面 console 无 `Uncaught`。
   - 证据留存：4 组视口的 `document.title` 回包 + console 输出。
 
 - [ ] **2.2 像素 / 序列回归口径（引用 W4/W5 结果）**
@@ -38,7 +38,7 @@
   - 证据留存：W4/W5 已验结论 + 本次 `?test=1` 回包；序列项引用 `local/README.internal.md` §6 表格与 `evidence/impl/wo_s07_metrics.json`、`wo_s18_trail_metrics*.json`。
 
 - [ ] **2.3 包体积上限**
-  - 通过判据：zip 内文件总体积 ≤ 2 MiB（`audit_minitool.py` 硬判据，超限即 `FAIL`）；官方上限 10 MiB 为红线，不得触及。当前基线：`orbitcube-minitool-1.1.2.zip` 总体积 41,321 B。
+  - 通过判据：zip 内文件总体积 ≤ 2 MiB（`audit_minitool.py` 硬判据，超限即 `FAIL`）；官方上限 10 MiB 为红线，不得触及。当前基线：`orbitcube-minitool-1.2.0.zip` 总体积 33,488 B。
   - 证据留存：审计输出中的「审计对象 / 文件数 / 体积」行。
 
 - [ ] **2.4 容器自审 VERDICT=PASS**
@@ -86,7 +86,7 @@
   - 证据留存：授权消息记录 + 登录态确认时间。判定人：人工判定（Doro）。
 
 - [ ] **4.2 上传后校验（哈希 / 可打开）**
-  - 通过判据：上传完成后重新获取平台侧产物，其 SHA256 与本地 `Get-FileHash` 值一致；平台侧可正常加载（入口为 `index.html`，`?test=1` 68 项全绿）。
+  - 通过判据：上传完成后重新获取平台侧产物，其 SHA256 与本地 `Get-FileHash` 值一致；平台侧可正常加载（入口为 `index.html`，`?test=1` 67 个布尔断言全真、布局诊断符合预期）。
   - 证据留存：本地 / 平台侧哈希对照 + 平台侧自检截图。
 
 - [ ] **4.3 失败回滚步骤**

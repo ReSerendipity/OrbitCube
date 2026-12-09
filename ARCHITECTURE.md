@@ -9,7 +9,7 @@
 
 ## 2. 组件与依赖方向
 
-代码全部在 `app.js`（1302 行，13 个分区注释块），依赖**单向向下**，无反向引用：
+代码全部在 `app.js`（1366 行，13 个分区注释块），依赖**单向向下**，无反向引用：
 
 | 分区 | 职责 | 依赖 | 被谁依赖 |
 |---|---|---|---|
@@ -25,7 +25,7 @@
 | 工具 HUD | 状态条（徽章/步数/计时）、三页面板（操作/公式/视图）、命中数组、随机打乱与逆序复原、还原公式串（`play.solveText`）、打乱步数单一来源（`SCRAMBLE_N`）、主题/缩放/爆炸、Toast、面板滚动 | 状态机、可玩模式、常量 | 输入、主循环、验收 |
 | BGM | WebAudio 程序化铺底，默认关 | — | 输入、工具 HUD |
 | 主循环 / 输入 | rAF、resize、pointerdown/move/up 三通道分派、键盘、滚轮、HUD 命中优先 | 以上全部 | — |
-| 验收钩子 | `selfTest()` 68 断言、`window.__orbit`（含 `tools/hud/formula/review`）、`?t/?play/?rd/?tut/?test/?tools/?theme/?explode/?scramble/?solve/?ui` 调试参数 | 以上全部 | 无（终端） |
+| 验收钩子 | `selfTest()` 68 项结果（67 个布尔断言 + 1 个布局诊断）、`window.__orbit`（含 `tools/hud/formula/review`）、`?t/?play/?rd/?tut/?test/?tools/?theme/?explode/?scramble/?solve/?ui` 调试参数 | 以上全部 | 无（终端） |
 
 `index.html` 仅 36 行：样式 + canvas + `<script src="app.js">`，**不含内联脚本**（小红书小工具容器硬要求，见 `docs/10_教程与minitool适配.md`）。
 

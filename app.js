@@ -1,9 +1,8 @@
 'use strict';
 /* ================= 常量（几何/调色板源自视频实测，见 docs/01 与 evidence/slots_ordered.json） ================= */
 const DW = 1202, DH = 1080;
-/* 主题变量：默认奶油白=源视频实测底色（docs/01），深色主题只换背景/线条/文字，绝不动 COLORS 贴纸色 */
-let BG = '#f8f5ec', INK = '#2b2b28', RING_COL = '#a7a195', BODY = '#f0f0ee', SEAM = '#c9c9c6';
-let CARD = '#fffdf6', CARD2 = '#efe9db', CARD_LINE = '#d8d2c4', TEXT2 = '#4a463f', MUTED = '#6b665c', PANEL = 'rgba(255,253,246,0.96)';
+/* 主题变量：默认奶油白=源视频实测底色（docs/01），深色主题只换背景/线条/文字，绝不动 COLORS 贴纸色。
+ * 单一来源：初值一律从 THEMES.light 派生，避免与主题表各写一份字面量后漂移。 */
 const THEMES = {
   light: { bg:'#f8f5ec', ink:'#2b2b28', ring:'#a7a195', body:'#f0f0ee', seam:'#c9c9c6',
            card:'#fffdf6', card2:'#efe9db', line:'#d8d2c4', text2:'#4a463f', muted:'#6b665c',
@@ -12,10 +11,14 @@ const THEMES = {
            card:'#1a252a', card2:'#243139', line:'#3a4a52', text2:'#cdd6d2', muted:'#9fb0b2',
            panel:'rgba(18,28,33,0.96)', field:'#1b262b', fieldText:'#e8e4d8' }
 };
+let BG = THEMES.light.bg, INK = THEMES.light.ink, RING_COL = THEMES.light.ring,
+    BODY = THEMES.light.body, SEAM = THEMES.light.seam;
+let CARD = THEMES.light.card, CARD2 = THEMES.light.card2, CARD_LINE = THEMES.light.line,
+    TEXT2 = THEMES.light.text2, MUTED = THEMES.light.muted, PANEL = THEMES.light.panel;
 /* 工具 HUD 运行时状态。shown=false 用于 ?t/?play/?test 证据帧，确保演示画面本体零 UI */
 const ui = { open:false, tab:0, shown:true, theme:'light', zoom:1, explode:0,
              toast:'', toastUntil:0, btns:[], slider:null, sliderDrag:false, panel:null, field:null,
-             scroll:0, scrollMax:0, scrollDrag:null, contentStart:0 };
+             scroll:0, scrollMax:0, scrollDrag:null, contentStart:0, contentH:0, contentTab:-1 };
 function applyTheme(name){
   const t = THEMES[name==='dark'?'dark':'light'];
   ui.theme = name==='dark'?'dark':'light';
@@ -91,7 +94,6 @@ const TRAIL_ARC = { half:12, col:'rgb(91,109,118)', pad:6*Math.PI/180, peak:1.0,
 /* 由 hop 端点的角向区间并集，推导各环带上的弧段（每环取覆盖 hop 角度并集的最小区间）。 */
 function trailArcs(hops){
   if(!hops || !hops.length) return [];
-  const angs = hops.map(hp => Math.atan2(hp.from[1]-DIAG_C.y, hp.from[0]-DIAG_C.x));
   /* 以各 hop 起止角均值为主轴，取并集覆盖区间 */
   const list = hops.map(hp => {
     const a0 = Math.atan2(hp.from[1]-DIAG_C.y, hp.from[0]-DIAG_C.x);
@@ -162,6 +164,7 @@ const CLUSTERS = [[870,477],[933,590],[805,590],[870,705],[737,477],[1000,480]];
 const CLUSTER_R = 45;
 function parseMove(tok){ const m=MOVES[tok[0]]; const q = tok.includes('2')?2:1; const dr = tok.includes("'")?-m.dr:m.dr;
   return {ax:m.ax, ly:m.ly, dr, q, tok}; }
+const TOKEN_RE = /^[UDLRFBMES](2|')?$/;
 function cloneState(st){ return st.map(c => ({p:c.p.slice(), o:c.o.slice(), stickers:c.stickers})); }
 function applyMove(st,mv){ const R=rotAxis(mv.ax, mv.dr*mv.q*Math.PI/2);
   for(const c of st){ if(c.p[mv.ax]!==mv.ly) continue; c.p=round3(mvec(R,c.p)); c.o=mmul(R,c.o).map(Math.round); } return st; }
@@ -242,7 +245,8 @@ function demoAt(t){
 function faceAxes(n){ if(n[1]) return [[1,0,0],[0,0,1]]; if(n[0]) return [[0,1,0],[0,0,1]]; return [[1,0,0],[0,1,0]]; }
 function drawCube(ctx, d, view){
   const M=viewMat(BASE_YAW+view.yaw, BASE_PITCH+view.pitch), roll=view.roll;
-  const scale=d.cubeScale, center=CUBE_C, CELL=EDGE/3, h=CELL/2;
+  /* 爆炸展开时整体略缩：外圈 cubie 会沿径向再走 1.15 个格，不缩会在画布左缘被裁掉 */
+  const scale=d.cubeScale*(1-0.14*(d.explode||0)), center=CUBE_C, CELL=EDGE/3, h=CELL/2;
   const extra = d.turn ? rotAxis(d.turn.mv.ax, d.turn.mv.dr*d.turn.mv.q*Math.PI/2*d.turn.prog) : null;
   const ex = d.explode||0;
   const faces=[];
@@ -403,7 +407,7 @@ function playAt(dt){
         showToast('已还原 · '+n+' 步 · '+t.toFixed(2)+'s'); } } }
   if(play.batch && !play.reviewActive && !play.anim && !play.queue.length){ const b=play.batch; play.batch=null;
     if(b==='scramble') startTimer();
-    else if(b==='solve'){ play.moves=0; endRound(); showToast('已自动复原 · 可继续练习'); } }
+    else if(b==='solve'){ play.moves=0; endRound(); resetTimer(); showToast('已自动复原 · 可继续练习'); } }
   const st=play.state; const colors=play.anim?play.anim.before:facelets(st);
   return { phase:'PLAY', state:st, colors, turn:play.anim?{mv:play.anim.mv, prog:easeIO(clamp(play.anim.prog,0,1)), before:play.anim.before, after:play.anim.after, hops:play.anim.hops, left:play.anim.left, arrived:play.anim.arrived}:null,
     cubeScale:1, cubeAlpha:1, ringProg:new Array(9).fill(1), flyIn:null, flyOut:null, showDots:true,
@@ -431,6 +435,13 @@ function bgmTick(){ const ctx=bgm.ctx; const CH=[0,5,9,7]; const SCALE=[0,3,5,7,
     g.gain.setValueAtTime(0.09,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.35);
     o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t+0.4);
     bgm.next+=0.25; bgm.step++; } }
+/* 后台标签页里 setInterval 会被浏览器节流到 1 次/秒甚至冻结，BGM 变成断续的爆音；
+ * 干脆在隐藏时停表、回来时把调度游标推到当前时间再重新起拍。 */
+document.addEventListener('visibilitychange', function(){
+  if(!bgm.on){ return; }
+  if(document.hidden){ clearInterval(bgm.timer); bgm.timer=null; }
+  else if(!bgm.timer && bgm.ctx){ bgm.next=bgm.ctx.currentTime+0.1; bgm.timer=setInterval(bgmTick,120); }
+});
 
 /* ================= 主循环 / 输入 ================= */
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d'), hint=document.getElementById('hint'), fx=document.getElementById('fx'),
@@ -447,18 +458,42 @@ if(qpT!==null && !isNaN(parseFloat(qpT))) seekT = parseFloat(qpT);
 const qpPlay = QP.get('play');
 const qpRd = QP.get('rd');
 const qpTut = QP.get('tut');
+const qpExplode = QP.get('explode'), qpScramble = QP.get('scramble');
 function resize(){ dpr=window.devicePixelRatio||1; cv.width=innerWidth*dpr; cv.height=innerHeight*dpr;
   L = (innerWidth/innerHeight >= 1.02) ? LAYOUT.wide : LAYOUT.tall;
   scl=Math.min(innerWidth/L.w, innerHeight/L.h); ox=(innerWidth-L.w*scl)/2; oy=(innerHeight-L.h*scl)/2;
   /* 13 设计 px 在当前 scl 下会只剩 9.05 屏幕 px；系数按「正文 13px → 约 13 屏幕 px」反推，
    * 并向上取整，保证 12/13/14/15 设计 px 的 HUD 文字在 390 下都 ≥12 屏幕 px。 */
   HS = L===LAYOUT.tall ? Math.min(1.9, Math.max(1, 1/scl)) : 1;
-  L.cube.s=ui.zoom; }
+  if(L===LAYOUT.wide) applyWideLayout(); else applyCubeScale();
+  if(tutReady) applyDiagLayout(); }
 const LAYOUT = {
   wide: { w:DW, h:DH, cube:{tx:CUBE_C.x, ty:CUBE_C.y, s:1}, diag:{tx:DIAG_C.x, ty:DIAG_C.y, s:1} },
   tall: { w:560, h:1160, cube:{tx:280, ty:300, s:1}, diag:{tx:280, ty:810, s:0.92} }
 };
 let L = LAYOUT.wide;
+/* 布局三态：默认 / 宽屏开工具（双视图缩到左侧，面板不再压右图）/ 竖屏教程聚焦右图（上移缩小，避开底部卡片）。
+ * 三处只改 L.cube / L.diag 的位移与缩放，命中和绘制共用 partMap/partInv，不引入第二套坐标。 */
+let tutReady=false;
+const WIDE_BASE = { cube:{tx:CUBE_C.x, ty:CUBE_C.y, s:1}, diag:{tx:DIAG_C.x, ty:DIAG_C.y, s:1} };
+const WIDE_TOOL = { cube:{tx:160, ty:470, s:0.62}, diag:{tx:444, ty:470, s:0.62} };
+const DIAG_TALL_BASE = { tx:280, ty:810, s:0.92 };
+const DIAG_TALL_TUT  = { tx:280, ty:680, s:0.78 };
+function applyCubeScale(){
+  /* 宽屏开面板时双视图是一组：缩放同步作用于两图，并封顶 108%（0.62×1.08≈0.67，
+   * 再大会越过 600 设计 px 的左栏压到面板或裁出画布）。 */
+  if(L===LAYOUT.wide && ui.open){ const k=0.62*Math.min(ui.zoom,1.08); L.cube.s=k; L.diag.s=k; }
+  else L.cube.s=ui.zoom; }
+function applyWideLayout(){ if(L!==LAYOUT.wide) return;
+  const c=ui.open?WIDE_TOOL.cube:WIDE_BASE.cube, d=ui.open?WIDE_TOOL.diag:WIDE_BASE.diag;
+  L.cube.tx=c.tx; L.cube.ty=c.ty; L.diag.tx=d.tx; L.diag.ty=d.ty; L.diag.s=d.s; applyCubeScale(); }
+function applyDiagLayout(){ if(!tutReady||L!==LAYOUT.tall) return;
+  const focus = tut.active && TUT[tut.step] && TUT[tut.step].holes.some(function(h){ return h.part==='diag'; });
+  const t=focus?DIAG_TALL_TUT:DIAG_TALL_BASE; L.diag.tx=t.tx; L.diag.ty=t.ty; L.diag.s=t.s; }
+/* 面板开合统一入口：宽屏要同步压缩/还原双视图，避免只在某一条路径上漏改 */
+function setPanelOpen(v){ ui.open=!!v;
+  if(ui.open && L===LAYOUT.wide && ui.zoom>1.08) ui.zoom=1.08; /* 面板开时把缩放收回可用上限，避免滑杆读数虚高 */
+  if(L===LAYOUT.wide) applyWideLayout(); }
 function partOf(name){ return name==='cube' ? L.cube : L.diag; }
 function partOrigin(name){ return name==='cube' ? CUBE_C : DIAG_C; }
 function partMap(name,x,y){ const t=partOf(name), o=partOrigin(name); return [(x-o.x)*t.s+t.tx, (y-o.y)*t.s+t.ty]; }
@@ -470,7 +505,8 @@ function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now;
   let d;
   if(mode==='demo'){ const t = seekT!==null ? seekT : ((now-t0)/1000)%T.end; d=demoAt(t);
     if(qpT===null){ const PH={INTRO_CUBE:'入场',DRAW_RINGS:'描圆',FLY_IN:'飞入',SOLVING:'复原',HOLD_SPIN:'视角秀',FLY_OUT:'飞回',ERASE_RINGS:'擦除',FADE_OUT:'淡出',BLACK:'黑场'};
-      hint.textContent = `演示 · ${PH[d.phase]||d.phase} · 剩 ${Math.max(0,T.end-t).toFixed(1)}s · 拖动魔方或右图即接管 · 空格可玩 · H 隐藏`;
+      const txt = `演示 · ${PH[d.phase]||d.phase} · 剩 ${Math.max(0,T.end-t).toFixed(1)}s · 拖动魔方或右图即接管 · 空格可玩 · H 隐藏`;
+      if(hint.textContent!==txt) hint.textContent = txt;
       hint.classList.toggle('on', !hintHidden); } }
   else d=playAt(dt);
   if(mode==='play'&&ui.shown) hint.classList.toggle('on', !hintHidden && !tut.active && !ui.open);
@@ -483,8 +519,9 @@ function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now;
   syncField();
   requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
-function setHint(){ if(mode==='play') hint.textContent = '左：拖层/点击面 · 右：拧色团=转面、拖灰环=中层 · 空白拖拽视角 · 键盘 U D L R F B M E S +Shift · P 工具 · Z 撤销 · 空格演示 · T 教程 · A 音乐 · H 隐藏';
-  hint.classList.toggle('on', !hintHidden && mode==='play' && !tut.active); }
+function setHint(){ if(mode==='play'){ const s='左：拖层/点击面 · 右：拧色团=转面、拖灰环=中层 · 空白拖拽视角 · 键盘 U D L R F B M E S +Shift · P 工具 · Z 撤销 · 空格演示 · T 教程 · A 音乐 · H 隐藏';
+    if(hint.textContent!==s) hint.textContent = s; }
+  hint.classList.toggle('on', !hintHidden && mode==='play' && !tut.active && ui.shown); }
 setHint();
 addEventListener('keydown', e => {
   if(document.activeElement===fx){ if(e.key==='Enter'){ runFormula(); fx.blur(); } else if(e.key==='Escape'){ fx.blur(); } return; }
@@ -494,7 +531,7 @@ addEventListener('keydown', e => {
     if(mode==='demo') enterPlay(); else { mode='demo'; play.ringDrag=null; t0=performance.now(); setHint(); } return; }
   if(e.key==='a'||e.key==='A'){ bgmToggle(); return; }
   if(e.key==='h'||e.key==='H'){ hintHidden=!hintHidden; setHint(); return; }
-  if(e.key==='p'||e.key==='P'){ if(mode==='play'){ ui.open=!ui.open; showToast(ui.open?'工具面板已展开':'工具面板已收起'); } return; }
+  if(e.key==='p'||e.key==='P'){ if(mode==='play'){ setPanelOpen(!ui.open); showToast(ui.open?'工具面板已展开':'工具面板已收起'); } return; }
   if(e.key==='z'||e.key==='Z'){ if(mode==='play') undoMove(); return; }
   if(mode!=='play') return;
   const k=e.key.toUpperCase();
@@ -579,6 +616,11 @@ cv.addEventListener('pointerup', e => { if(ui.sliderDrag){ ui.sliderDrag=false; 
     play.ringDrag=null; }
   else if(drag.kind==='cube'&&!drag.done){ queueMove(parseMove(faceOfNormal(drag.hit.n)),'cube'); }
   drag=null; });
+/* 触屏手势被系统抢占（来电、通知、多指缩放）时，浏览器只给 pointercancel；
+ * 不清理会把 drag / ringDrag 留在半途，画面上一直挂着旋钮弧或灰环高亮。 */
+function cancelPointer(){ drag=null; play.ringDrag=null; ui.sliderDrag=false; ui.scrollDrag=false; }
+cv.addEventListener('pointercancel', cancelPointer);
+cv.addEventListener('lostpointercapture', function(){ if(drag){ drag=null; play.ringDrag=null; } });
 cv.addEventListener('wheel', function(e){ if(mode!=='play'||!ui.shown||tut.active) return; e.preventDefault();
   const wx=(e.clientX-ox)/scl, wy=(e.clientY-oy)/scl, p=ui.panel;
   if(ui.open&&ui.scrollMax>0&&p&&wx>=p.x&&wx<=p.x+p.w&&wy>=p.y&&wy<=p.y+p.h)
@@ -599,12 +641,13 @@ const TUT = [
   body:['9 个灰环 = 6 个面 + 3 个中层：顶族 U/E/D、左族 R/M/L、右族 F/S/B。','拖灰环 = 转对应层；空白处拖动 = 旋转视角；按 T 随时重播本教程。'], btn:'开始玩'}
 ];
 const tut = { active:false, step:0, btns:[], baseMoves:0, seen:false };
+tutReady=true;
 function tutLoad(){ try{ tut.seen = localStorage.getItem('orbitcube.tut')==='1'; }catch(_){ tut.seen=false; } }
 function tutStore(){ tut.seen=true; try{ localStorage.setItem('orbitcube.tut','1'); }catch(_){ } }
 function tutOpen(step){ tut.active=true; tut.step=step||0; if(mode==='demo') enterPlay(false);
-  play.lastSource=null; tut.baseMoves=play.moves; hint.classList.remove('on'); }
-function tutClose(){ tut.active=false; tutStore(); setHint(); }
-function tutGo(i){ tut.step=clamp(i,0,TUT.length-1); play.lastSource=null; tut.baseMoves=play.moves; }
+  play.lastSource=null; tut.baseMoves=play.moves; hint.classList.remove('on'); applyDiagLayout(); }
+function tutClose(){ tut.active=false; tutStore(); setHint(); applyDiagLayout(); }
+function tutGo(i){ tut.step=clamp(i,0,TUT.length-1); play.lastSource=null; tut.baseMoves=play.moves; applyDiagLayout(); }
 function tutNext(){ if(tut.step+1>=TUT.length){ tutClose(); return; } tutGo(tut.step+1); }
 function tutTick(){ const s=TUT[tut.step]; if(s.btn) return;
   if(play.lastSource && play.moves>tut.baseMoves) tutNext(); }
@@ -817,7 +860,7 @@ function runFormula(){ const raw=fx.value.replace(/^\s+|\s+$/g,'');
   let ok=0;
   for(let i=0;i<simp.length;i++){ if(queueMove(parseMove(simp[i]),'formula')) ok++; }
   showToast(ok===simp.length ? ('执行 '+ok+' 步公式'+(norm.length!==simp.length?'（已化简 '+norm.length+'→'+simp.length+'）':'')) : ('已执行 '+ok+' 步，其余 '+(simp.length-ok)+' 步未入队')); }
-function setZoom(v){ ui.zoom=clamp(v,0.6,1.7); L.cube.s=ui.zoom; }
+function setZoom(v){ ui.zoom=clamp(v,0.6,(L===LAYOUT.wide&&ui.open)?1.08:1.7); applyCubeScale(); }
 function resetView(){ play.yaw=0; play.pitch=0; play.roll=0; setZoom(1); showToast('视角已重置'); }
 function setViewFront(){ play.yaw=-BASE_YAW; play.pitch=-BASE_PITCH; play.roll=0; showToast('已切到正面视角'); }
 function setExplodeAt(x){ if(!ui.slider) return; const s=ui.slider; ui.explode=clamp((x-s.x)/s.w,0,1); }
@@ -829,7 +872,7 @@ function syncField(){
   fx.style.display='block';
   fx.style.left=(ox+f.x*scl)+'px'; fx.style.top=(oy+topD*scl)+'px';
   fx.style.width=(f.w*scl)+'px'; fx.style.height=(f.h*scl)+'px';
-  fx.style.fontSize=(hudPx(15)*scl)+'px'; }
+  fx.style.fontSize=Math.max(16,hudPx(15)*scl)+'px'; }
 function uiText(c2,s,x,y,size,col,align){ c2.font='600 '+hudPx(size)+'px sans-serif'; c2.fillStyle=col||TEXT2;
   c2.textAlign=align||'left'; c2.fillText(s,x,y); c2.textAlign='left'; }
 function uiBtn(c2,id,label,x,y,w,h,opt){
@@ -890,7 +933,8 @@ function drawTabOps(c2,x,y,w){
   uiText(c2,'打乱公式',x,yy,14,MUTED); yy+=8;
   c2.beginPath(); rr(c2,x,yy,w,Math.round(58*HS),8); c2.fillStyle=CARD2; c2.fill();
   c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
-  wrapWords(c2,play.scrambleText||scrambleHintText(),x+12,yy+Math.round(24*HS),w-24,20,2); }
+  wrapWords(c2,play.scrambleText||scrambleHintText(),x+12,yy+Math.round(24*HS),w-24,20,2);
+  ui.contentH=Math.round(yy-y+58*HS+12); ui.contentTab=0; }
 function drawTabFormula(c2,x,y,w){
   let yy=y+14, fh=44;
   ui.field={x:x,y:yy,w:w-170,h:fh};
@@ -929,7 +973,8 @@ function drawTabFormula(c2,x,y,w){
     uiText(c2,shown,x+12,yy+42,12,MUTED); yy+=60; }
   yy+=12;
   uiText(c2,'记号说明',x,yy,14,MUTED); yy+=20;
-  for(let i=0;i<NOTATION.length;i++){ uiText(c2,'· '+NOTATION[i],x+6,yy,13,TEXT2); yy+=20; } }
+  for(let i=0;i<NOTATION.length;i++){ uiText(c2,'· '+NOTATION[i],x+6,yy,13,TEXT2); yy+=20; }
+  ui.contentH=Math.round(yy-y+10); ui.contentTab=1; }
 function drawTabView(c2,x,y,w){
   let yy=y+14;
   uiText(c2,'外观',x,yy,14,MUTED); yy+=12;
@@ -963,7 +1008,8 @@ function drawTabView(c2,x,y,w){
   yy+=54;
   uiBtn(c2,'close','收起工具面板（P）',x,yy,w,40,{});
   yy+=48;
-  uiBtn(c2,'credits','素材与许可',x,yy,w,32,{}); }
+  uiBtn(c2,'credits','素材与许可',x,yy,w,32,{});
+  ui.contentH=Math.round(yy-y+46); ui.contentTab=2; }
 function drawHUD(c2,d){
   ui.btns=[]; ui.slider=null; ui.field=null;
   const W=L.w,H=L.h,barX=18,barY=14,barW=W-36,barH=52;
@@ -979,17 +1025,22 @@ function drawHUD(c2,d){
   uiBtn(c2,'toggle',ui.open?'收起':'工具',barX+barW-104,barY+9,92,34,{on:ui.open});
   c2.restore();
   if(!ui.open){ ui.panel=null; drawToast(c2); return; }
-  /* 竖屏改为底部抽屉：上半屏仍能看到魔方本体；内容超长时面板内可滚动 */
+  /* 竖屏改为底部抽屉：上半屏仍能看到魔方本体；内容超长时面板内可滚动。
+   * 面板高度按上一帧实测内容高回填（首次用兜底值），避免桌面端固定 980 时底部约 320px 空白；
+   * 滚动上限同样用实测内容高，不再乘 HS 估算（旧的 600/700/540×HS 会多出约 275 设计 px 空白）。 */
   const tall=W<=900;
   const pw=tall?W-40:560,px=tall?20:W-pw-20;
-  const py=tall?520:78,ph=tall?H-py-44:Math.min(H-py-40,980);
+  const py=tall?520:78;
+  const fallbackH=[600,700,540][ui.tab]||600;
+  const ch=(ui.contentTab===ui.tab&&ui.contentH>0)?ui.contentH:fallbackH;
+  const ph=tall?H-py-44:Math.min(H-py-40,Math.max(320,ch+96));
   ui.panel={x:px,y:py,w:pw,h:ph};
   c2.beginPath(); rr(c2,px,py,pw,ph,16); c2.fillStyle=PANEL; c2.fill();
   c2.lineWidth=2; c2.strokeStyle=CARD_LINE; c2.stroke();
   const tabs=['操作','公式','视图'],tbw=(pw-36)/3;
   for(let i=0;i<3;i++) uiBtn(c2,'tab',tabs[i],px+18+i*tbw,py+14,tbw-8,38,{on:ui.tab===i,arg:i});
-  const cx=px+20,cy=py+62,cw=pw-40,CONTENT_H=[600,700,540].map(h=>Math.round(h*HS));
-  ui.scrollMax=Math.max(0,CONTENT_H[ui.tab]-(ph-84));
+  const cx=px+20,cy=py+62,cw=pw-40;
+  ui.scrollMax=Math.max(0,Math.round(ch)-(ph-84));
   if(ui.scroll>ui.scrollMax) ui.scroll=ui.scrollMax;
   ui.contentStart=ui.btns.length;
   c2.save(); c2.beginPath(); c2.rect(px+2,py+56,pw-4,ph-60); c2.clip(); c2.translate(0,-ui.scroll);
@@ -997,7 +1048,7 @@ function drawHUD(c2,d){
   else if(ui.tab===1) drawTabFormula(c2,cx,cy,cw,ph-84);
   else drawTabView(c2,cx,cy,cw,ph-84);
   c2.restore();
-  if(ui.scrollMax>0){ const vh=ph-60,th=Math.max(30,vh*vh/CONTENT_H[ui.tab]);
+  if(ui.scrollMax>0){ const vh=ph-60,th=Math.max(30,vh*vh/Math.max(1,ch));
     const ty=py+56+(vh-th)*ui.scroll/ui.scrollMax;
     c2.beginPath(); rr(c2,px+pw-9,ty,4,th,2); c2.fillStyle=CARD_LINE; c2.fill(); }
   drawToast(c2); }
@@ -1033,9 +1084,9 @@ function uiHitLayer(x,y){
   return true; }
 function handleUI(id,arg){
   switch(id){
-    case 'toggle': ui.open=!ui.open; break;
+    case 'toggle': setPanelOpen(!ui.open); break;
     case 'tab': ui.tab=arg; ui.scroll=0; break;
-    case 'close': ui.open=false; break;
+    case 'close': setPanelOpen(false); break;
     case 'turn': queueMove(parseMove(arg),'panel'); break;
     case 'scramble': doScramble(); break;
     case 'reset': doReset(); break;
@@ -1056,7 +1107,7 @@ function handleUI(id,arg){
     case 'zoomOut': setZoom(ui.zoom-0.1); break;
     case 'zoomReset': setZoom(1); break;
     case 'explode': ui.explode=ui.explode>0.01?0:1; showToast(ui.explode?'已展开 · 转层暂停':'已合体 · 可继续转层'); break;
-    case 'tutorial': ui.open=false; tutOpen(0); break;
+    case 'tutorial': setPanelOpen(false); tutOpen(0); break;
     case 'run': runFormula(); break;
     case 'clear': fx.value=''; showToast('公式已清空'); break;
     case 'reuse': fx.value=play.scrambleText; break;
@@ -1068,6 +1119,9 @@ function handleUI(id,arg){
 
 /* ================= 验收钩子 ================= */
 function selfTest(){
+  /* 自检会走 tutClose→tutStore；先记下真实首启状态，结束时原样还原，避免 ?test=1 把「教程未看过」写成已看过 */
+  let tutStored=null; try{ tutStored=localStorage.getItem('orbitcube.tut'); }catch(_){ tutStored=null; }
+  const tutSeen0=tut.seen;
   const pt=(x,y)=>({clientX:ox+x*scl, clientY:oy+y*scl, bubbles:true});
   const ptd=function(x,y){ const q=partMap('diag',x,y); return pt(q[0],q[1]); };
   const ptc=function(x,y){ const q=partMap('cube',x,y); return pt(q[0],q[1]); };
@@ -1087,7 +1141,7 @@ function selfTest(){
   play.state = makeCubies(); play.queue = [parseMove('U'),parseMove('U'),parseMove('U'),parseMove('U')]; play.anim=null; play.moves=0;
   for(let k=0;k<60;k++) playAt(0.05);
   r.playU4Identity = isSolved(facelets(play.state));
-  r.slotCount = SLOT_LIST.length; r.ringCount = RINGS.length;
+  r.slotCount = SLOT_LIST.length===54; r.ringCount = RINGS.length===9;
   mode='demo'; dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',bubbles:true}));
   r.inputSpace = mode==='play';
   const q0=play.queue.length; dispatchEvent(new KeyboardEvent('keydown',{key:'u',bubbles:true}));
@@ -1145,7 +1199,7 @@ function selfTest(){
   /* ===== 工具 HUD 新增断言（本次功能补全） ===== */
   play.batch=null; play.queue=[]; play.anim=null; play.state=makeCubies(); play.moves=0;
   play.history=[]; play.scramble=[]; play.scrambleText=''; resetTimer();
-  ui.explode=0; ui.open=false; ui.tab=0; setZoom(1);
+  ui.explode=0; setPanelOpen(false); ui.tab=0; setZoom(1);
   r.hudTurnKeys = TURN_KEYS.length===12 && MID_KEYS.length===6;
   r.moveTokenRoundTrip = ['U',"U'",'D','D2','M',"S'",'F2'].every(function(t){ return moveToken(parseMove(t))===t; });
   r.inverseToken = inverseToken('U')==="U'" && inverseToken("R'")==='R' && inverseToken('F2')==='F2';
@@ -1240,14 +1294,16 @@ function selfTest(){
   setZoom(1.4); r.zoomApplied = Math.abs(L.cube.s-1.4)<1e-6; setZoom(1);
   ui.explode=1; const qg=play.queue.length; queueMove(parseMove('U'),'test');
   r.explodeGuard = play.queue.length===qg; ui.explode=0;
-  ui.open=true; ui.tab=0; drawHUD(ctx,playAt(0));
+  setPanelOpen(true); ui.tab=0; drawHUD(ctx,playAt(0));
   r.hudButtons = ui.btns.length>=20 && !!ui.panel;
   const hb=ui.btns.filter(function(b){ return b.id==='scramble'; })[0];
   r.hudHit = !!hb && uiHitLayer(hb.x+4,hb.y+4)===true;
   /* 复位到干净现场，避免影响后续取证帧 */
   play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.moves=0;
   play.history=[]; play.scramble=[]; play.scrambleText=''; play.review=[]; play.reviewIndex=0; play.reviewActive=false; resetTimer();
-  ui.open=false; ui.panel=null; ui.tab=0; ui.explode=0; setZoom(1); applyTheme('light'); fx.value='';
+  setPanelOpen(false); ui.panel=null; ui.tab=0; ui.explode=0; setZoom(1); applyTheme('light'); fx.value='';
+  tut.seen=tutSeen0;
+  try{ if(tutStored===null) localStorage.removeItem('orbitcube.tut'); else localStorage.setItem('orbitcube.tut',tutStored); }catch(_){ }
   mode='demo';
   return r;
 }
@@ -1256,11 +1312,13 @@ window.__orbit = {
   setMode(m){ mode=m; setHint(); },
   get phase(){ return seekT!==null?demoAt(seekT).phase:(mode==='demo'?demoAt(((performance.now()-t0)/1000)%T.end).phase:'PLAY'); },
   facelets(){ return facelets(mode==='play'?play.state:demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end).state); },
-  colors(){ return (mode==='play'?playAt(0):demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end)).colors; },
+  colors(){ if(mode==='play') return play.anim?play.anim.before:facelets(play.state);
+    return demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end).colors; },
   solved(){ return isSolved(this.facelets()); },
-  moveCount(){ return mode==='play'?play.moves:demoAt(seekT!==null?seekT:0).moveCount; },
+  moveCount(){ if(mode==='play') return play.moves;
+    return demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end).moveCount; },
   rings:RINGS, slots:SLOTS, timeline:T,
-  tools(v){ ui.shown=true; mode='play'; ui.open=(v!==false); setHint(); },
+  tools(v){ ui.shown=true; mode='play'; setPanelOpen(v!==false); setHint(); },
   tab(i){ ui.tab=i; },
   scramble:doScramble, solve:doSolve, reset:doReset, toSolved:toSolved, undo:undoMove,
   review:startReview, reviewStep:reviewStep, reviewExit:exitReview,
@@ -1269,6 +1327,7 @@ window.__orbit = {
   get hud(){ return {open:ui.open,tab:ui.tab,shown:ui.shown,theme:ui.theme,explode:ui.explode,
     zoom:ui.zoom,moves:play.moves,timer:elapsedSec(),history:play.history.slice(),
     scramble:play.scrambleText,solveFormula:play.solveText,btns:ui.btns.length,
+    contentH:ui.contentH,contentTab:ui.contentTab,scroll:ui.scroll,scrollMax:ui.scrollMax,panel:ui.panel,
     review:play.reviewActive?{index:play.reviewIndex,total:play.review.length}:null,reviewLen:play.review.length}; },
   tut:{ open:tutOpen, close:tutClose, go:tutGo, get active(){ return tut.active; }, get step(){ return tut.step; },
         get btns(){ return tut.btns.slice(); }, steps:TUT.length }
@@ -1278,21 +1337,26 @@ if(new URLSearchParams(location.search).get('test')==='1'){
 }
 applyTheme('light');
 /* 证据/调试帧不渲染 HUD，保持「演示画面本体零 UI」；?ui=1 可强制显示 */
-if(QP.get('ui')!=='1' && (qpT!==null||qpPlay!==null||qpRd!==null||qpTut!==null||QP.get('test')==='1')) ui.shown=false;
+if(QP.get('ui')!=='1' && (qpT!==null||qpPlay!==null||qpRd!==null||qpTut!==null||qpExplode!==null||qpScramble==='1'||QP.get('test')==='1')) ui.shown=false;
 if(qpPlay!==null){ mode='play'; play.state=baseState(); play.anim=null; play.moves=0;
-  play.queue = qpPlay? qpPlay.split(',').map(parseMove) : []; play.batch=null; play.history=[]; resetTimer(); setHint(); }
-if(qpRd!==null){ const parts=qpRd.split(':').map(Number); mode='play'; play.ringDrag={kind:'ring', i:parts[0], a0:-Math.PI/2, acc:parts[1]}; setHint(); }
+  play.queue = qpPlay? qpPlay.split(',').filter(function(t){ return TOKEN_RE.test(t); }).map(parseMove) : [];
+  play.batch=null; play.history=[]; resetTimer(); setHint(); }
+if(qpRd!==null){ const parts=qpRd.split(':'), i=parseInt(parts[0],10), acc=parseFloat(parts[1]);
+  if(i>=0&&i<9&&isFinite(acc)){ mode='play'; play.ringDrag={kind:'ring', i:i, a0:-Math.PI/2, acc:acc}; setHint(); } }
 tutLoad();
 if(qpTut!==null){ tutOpen(0); tutGo(parseInt(qpTut,10)||0); }
-/* 新增验收参数：?tools=1&tab=<0|1|2> 打开工具面板；?theme=dark 深色；?ui=1 强制 HUD */
-if(QP.get('tools')==='1'){ mode='play'; ui.shown=true; ui.open=true;
+/* 验收参数：?tools=1&tab=<0|1|2> 打开工具面板；?theme=dark 深色；?ui=1 强制 HUD。
+ * ?explode / ?scramble 是「可玩态证据」参数：单独使用时切到 play，不再依赖 ?tools=1 才生效。 */
+if(QP.get('tools')==='1'){ mode='play'; ui.shown=true; setPanelOpen(true);
   ui.tab=parseInt(QP.get('tab')||'0',10)||0; setHint(); }
 if(QP.get('theme')==='dark') applyTheme('dark');
-if(QP.get('explode')!==null) ui.explode=clamp(parseFloat(QP.get('explode'))||0,0,1);
-if(QP.get('scramble')==='1'){ doScramble(); play.anim=null; play.queue=[]; play.batch=null;
+if(qpExplode!==null){ ui.explode=clamp(parseFloat(qpExplode)||0,0,1);
+  if(qpT===null&&qpPlay===null&&qpTut===null){ mode='play'; play.state=baseState(); play.queue=[]; play.anim=null; play.moves=0; resetTimer(); setHint(); } }
+if(qpScramble==='1'){ if(qpT===null&&qpPlay===null&&qpTut===null){ mode='play'; resetTimer(); setHint(); }
+  doScramble(); play.anim=null; play.queue=[]; play.batch=null;
   for(let i=0;i<play.scramble.length;i++) applyMove(play.state,parseMove(play.scramble[i])); }
 /* 还原公式证据帧：真实走「打乱 → 两次转层 → 自动复原」，公式页落到已生成态（不注入假状态） */
-if(QP.get('solve')==='1'){ mode='play'; ui.shown=true; ui.open=true; ui.tab=1;
+if(QP.get('solve')==='1'){ mode='play'; ui.shown=true; setPanelOpen(true); ui.tab=1;
   doScramble(); for(let k=0;k<400;k++) playAt(0.05);
   queueMove(parseMove('R'),'test'); queueMove(parseMove('U'),'test');
   for(let k=0;k<40;k++) playAt(0.05);
