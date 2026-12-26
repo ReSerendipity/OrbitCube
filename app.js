@@ -68,6 +68,9 @@ const TAIL_COLLAPSE = { start:16.85, end:18.0, angle:36*Math.PI/180, shrink:1.0 
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
 const lerp = (a,b,t) => a+(b-a)*t;
 const easeIO = t => t<.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+/* easeIO 的反函数：演示层返回的是缓动后进度，接管搬进 play.anim 前要还原成线性进度，
+ * 否则渲染层会二次缓动，接管瞬间姿态会往回跳。 */
+const unEaseIO = y => { y=clamp(y,0,1); return y<.5 ? Math.cbrt(y/4) : 1-Math.cbrt(2*(1-y))/2; };
 const easeIOQ = t => t<.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2;
 const easeOB = t => { const c=1.70158; return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2); };
 const easeIS = t => 1-Math.cos(t*Math.PI/2);
@@ -89,42 +92,19 @@ function hopCtrl(a,b){ const mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2; let dx=mx-DIAG_
   const d=Math.hypot(dx,dy)||1, dist=Math.hypot(b[0]-a[0],b[1]-a[1]);
   return [mx+dx/d*dist*0.28, my+dy/d*dist*0.28]; }
 /* WO-S18：环带弧段拖尾参数。half=径向半宽(px)，col=弧段颜色（拟源实测 mean_rgb 均值），
- * pad=角向外扩(rad)，peak=alpha 峰值，a0/a1=渐显/渐隐端点（pr 归一）。 */
-const TRAIL_ARC = { half:12, col:'rgb(91,109,118)', pad:6*Math.PI/180, peak:1.0, a0:0.0, a1:1.0, opaque:true };
-/* 由 hop 端点的角向区间并集，推导各环带上的弧段（每环取覆盖 hop 角度并集的最小区间）。 */
+ * span=弧段角宽（源 f106 r218 掩码实测 142.9°，取 143°），peak/a0/a1=alpha 曲线端点，opaque=不透明。 */
+const TRAIL_ARC = { half:12, col:'rgb(91,109,118)', span:143*Math.PI/180, peak:1.0, a0:0.0, a1:1.0, opaque:true };
+/* 拖尾弧段：源帧里是外环 r218 上一条固定角宽的暗灰带，位置跟着本层色点转动的角向重心走。
+ * 旧实现取「hop 角向区间并集」→ 常覆盖全环（源实测仅 142.9°）；现改为以 hop 端点角均值锚定、
+ * 固定 143° 角宽，既保留随层转动的方向感，也不再画成整圈。 */
 function trailArcs(hops){
   if(!hops || !hops.length) return [];
-  /* 以各 hop 起止角均值为主轴，取并集覆盖区间 */
-  const list = hops.map(hp => {
-    const a0 = Math.atan2(hp.from[1]-DIAG_C.y, hp.from[0]-DIAG_C.x);
-    const a1 = Math.atan2(hp.to[1]-DIAG_C.y, hp.to[0]-DIAG_C.x);
-    /* 归一化到 (-π, π]，取短弧方向 */
-    let d = a1 - a0;
-    d = ((d + Math.PI) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI) - Math.PI;
-    return d >= 0 ? [a0, a0 + d] : [a0 + d, a0];
-  });
-  /* 并集：排序后合并重叠区间 */
-  list.sort((p,q) => p[0]-q[0]);
-  const merged = [];
-  for(const seg of list){
-    const last = merged[merged.length-1];
-    if(last && seg[0] <= last[1] + 0.02) last[1] = Math.max(last[1], seg[1]);
-    else merged.push([seg[0], seg[1]]);
-  }
-  const out = [];
-  for(const [a0, a1] of merged){
-    let span = a1 - a0;
-    if(span < 0.05) continue;
-    /* 归一化到 [0, 2π)，保证 a1 > a0（Canvas arc 顺时针绘制）；跨度 ≥ 2π 时画全环 */
-    let s = ((a0 % (2*Math.PI)) + 2*Math.PI) % (2*Math.PI);
-    let e;
-    if(span >= 2*Math.PI - 2*TRAIL_ARC.pad){ s = 0; e = 2*Math.PI; }
-    else { e = s + span; if(e >= 2*Math.PI) e -= 2*Math.PI; if(e <= s) e += 2*Math.PI; }
-    const p0 = (e - s >= 2*Math.PI - 1e-6) ? 0 : ((s - TRAIL_ARC.pad) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI);
-    const p1 = (e - s >= 2*Math.PI - 1e-6) ? 2*Math.PI : p0 + (e - s) + 2*TRAIL_ARC.pad;
-    out.push({ring:RINGS[0], a0:p0, a1:p1});
-  }
-  return out;
+  let sx=0, sy=0;
+  for(const hp of hops){ sx += hp.from[0]-DIAG_C.x + hp.to[0]-DIAG_C.x;
+    sy += hp.from[1]-DIAG_C.y + hp.to[1]-DIAG_C.y; }
+  if(Math.abs(sx)<1e-6 && Math.abs(sy)<1e-6) return [];
+  const mean = Math.atan2(sy, sx), half = TRAIL_ARC.span/2;
+  return [{ring:RINGS[0], a0:mean-half, a1:mean+half}];
 }
 /* alpha 曲线：pr 从 a0 到 peak 渐显，peak 到 a1 渐隐，两端归零。opaque 时直接返回 1（源拖尾不透明）。 */
 function trailAlpha(pr){
@@ -189,16 +169,46 @@ const SOLVE_WIN = [[96,113],[119,132],[142,153],[163,172],[180,192],[197,205],[2
   [243,251],[259,267],[275,284],[292,303],[313,324],[333,347],[359,375]].map(function(p){ return [p[0]/30, p[1]/30]; });
 function baseState(){ const st=makeCubies(); for(const m of SCRAMBLE) applyMove(st,m); return st; }
 function isSolved(fl){ for(let f=0;f<6;f++){ const c=fl[f*9]; for(let i=1;i<9;i++) if(fl[f*9+i]!==c) return false; } return true; }
-function pairHops(before,after){ const src=[], dst=[];
-  for(let i=0;i<54;i++) if(before[i]!==after[i]){ src.push(i); dst.push(i); }
-  const used=new Set(), hops=[];
-  for(const d of dst){ const col=after[d]; let best=-1, bd=1e9;
-    for(const s of src){ if(used.has(s)||before[s]!==col) continue;
-      const dd=Math.hypot(SLOT_LIST[s][0]-SLOT_LIST[d][0], SLOT_LIST[s][1]-SLOT_LIST[d][1]);
-      if(dd<bd){bd=dd;best=s;} }
-    if(best<0) continue; used.add(best);
-    hops.push({from:SLOT_LIST[best], to:SLOT_LIST[d], col: COLORS[col], white: col==='D'}); }
-  return {hops, left:new Set(src), arrived:new Set(dst)}; }
+/* 最小代价指派（匈牙利算法，e-maxx 版，O(n³)，n=同色点数 ≤9）。
+ * 输入 cost[i][j] 为源点 i 到目标点 j 的距离；返回 row→col 下标。 */
+function minAssign(cost){
+  const n=cost.length; if(!n) return [];
+  const u=new Array(n+1).fill(0), v=new Array(n+1).fill(0), p=new Array(n+1).fill(0), way=new Array(n+1).fill(0);
+  for(let i=1;i<=n;i++){ p[0]=i; let j0=0;
+    const minv=new Array(n+1).fill(Infinity), used=new Array(n+1).fill(false);
+    do{ used[j0]=true; const i0=p[j0]; let delta=Infinity, j1=0;
+      for(let j=1;j<=n;j++) if(!used[j]){ const cur=cost[i0-1][j-1]-u[i0]-v[j];
+        if(cur<minv[j]){ minv[j]=cur; way[j]=j0; }
+        if(minv[j]<delta){ delta=minv[j]; j1=j; } }
+      for(let j=0;j<=n;j++){ if(used[j]){ u[p[j]]+=delta; v[j]-=delta; } else minv[j]-=delta; }
+      j0=j1;
+    } while(p[j0]!==0);
+    do{ const j1=way[j0]; p[j0]=p[j1]; j0=j1; } while(j0);
+  }
+  const ans=new Array(n).fill(-1);
+  for(let j=1;j<=n;j++) if(p[j]>0) ans[p[j]-1]=j-1;
+  return ans;
+}
+/* 同色全局最小代价配对：旧版按目标顺序贪心取最近源点，遇对称/等距会配错；
+ * 现按 before/after 分色分组，每组跑匈牙利求总距离最小解，hops 数量恒等于实际移动贴纸数。 */
+function pairHops(before,after){
+  const srcBy={}, dstBy={};
+  for(let i=0;i<54;i++) if(before[i]!==after[i]){
+    (srcBy[before[i]]=srcBy[before[i]]||[]).push(i);
+    (dstBy[after[i]]=dstBy[after[i]]||[]).push(i);
+  }
+  const hops=[], left=new Set(), arrived=new Set();
+  for(const col in srcBy){ const S=srcBy[col], D=dstBy[col];
+    if(!D || S.length!==D.length) continue;
+    const cost=S.map(s => D.map(d => { const a=SLOT_LIST[s], b=SLOT_LIST[d];
+      return Math.hypot(a[0]-b[0], a[1]-b[1]); }));
+    const asg=minAssign(cost);
+    for(let k=0;k<S.length;k++){ const d=D[asg[k]];
+      left.add(S[k]); arrived.add(d);
+      hops.push({from:SLOT_LIST[S[k]], to:SLOT_LIST[d], col:COLORS[col], white:col==='D'}); }
+  }
+  return {hops, left, arrived};
+}
 
 /* ================= 视图投影 ================= */
 function viewMat(yaw,pitch){ return mmul(rotAxis(0,pitch), rotAxis(1,yaw)); }
@@ -345,11 +355,9 @@ function drawDiagram(ctx, d, view){
     drawDot(ctx,s[0],s[1],d.colors[i],1);
   }
   if(d.turn){ const pr=d.turn.prog;
-    /* WO-S18：环带弧段拖尾。源右图在转层窗口内，各环带上出现随进度渐显渐隐的固定弧段色带
-     * （内环近全环、外环部分弧段），与色点 hop 轨迹无关；量化见 evidence/impl/wo_s18_trail_metrics.json。
-     * 参数拟自源帧：弧段角向区间 = 本层 hop 角向扫过区间的并集（外扩 6°），径向 ±12px，
-     * 颜色取实测峰值 rgb(91,109,118)（暗灰，源 f106 mean_rgb），不透明绘制（源拖尾 sat 30~170）。
-     * 注：hop 并集常覆盖全环（源 r218 实测仅 142.9°），故实现为全环近似，长度偏大。 */
+    /* WO-S18：环带弧段拖尾。源右图在转层窗口内出现随进度渐显渐隐的固定弧段色带
+     * （f106 掩码实测：外环 r218 一条 142.9° 暗灰带，径向 ±12px），与色点 hop 轨迹分开绘制。
+     * 现取「hop 端点角均值 ± 71.5°」锚定弧段位置与角宽，量化见 evidence/impl/wo_s18_trail_metrics.json。 */
     const arcs = trailArcs(d.turn.hops);
     if(arcs.length){
       ctx.save(); ctx.lineCap='round';
@@ -381,6 +389,166 @@ function drawDiagram(ctx, d, view){
 const play = { state: baseState(), queue: [], anim: null, yaw:0, pitch:0, roll:0, moves:0, ringDrag:null, hover:null, lastSource:null,
   history:[], scramble:[], scrambleText:'', solveText:'', batch:null, tStart:0, tElapsed:0, tRunning:false, roundActive:false,
   review:[], reviewIndex:0, reviewActive:false };
+
+/* --- 本地成绩 / 每日挑战 / 音效（可玩模式的附属状态） --- */
+const stats = { best:null, last:[], solves:0, daily:null };
+const challenge = { active:false, failed:false, limit:40, key:'' };
+const sfx = { on:false, ctx:null, noise:null, combo:0, lastTurn:0 };
+let recordBlocked=false, userActivated=false;
+function statsLoad(){
+  try{ const o=JSON.parse(localStorage.getItem('orbitcube.stats')||'null'); if(!o||typeof o!=='object') return;
+    if(o.best&&isFinite(o.best.t)&&isFinite(o.best.m)) stats.best={t:+o.best.t,m:Math.max(0,o.best.m|0)};
+    if(Array.isArray(o.last)) stats.last=o.last.filter(function(r){ return r&&isFinite(r.t)&&isFinite(r.m); })
+      .map(function(r){ return {t:+r.t,m:Math.max(0,r.m|0),ts:+r.ts||0,face:typeof r.face==='string'?r.face:''}; }).slice(-20);
+    stats.solves=Math.max(0,o.solves|0);
+    if(o.daily&&typeof o.daily.date==='string'&&isFinite(o.daily.t)) stats.daily={date:o.daily.date,t:+o.daily.t,m:Math.max(0,o.daily.m|0)};
+  }catch(_){ }
+}
+function statsSave(){ if(recordBlocked) return;
+  try{ localStorage.setItem('orbitcube.stats',JSON.stringify({best:stats.best,last:stats.last,solves:stats.solves,daily:stats.daily})); }catch(_){ }
+}
+function ao5Of(times){ if(!times||times.length<5) return null;
+  const a=times.slice(-5).sort(function(x,y){ return x-y; }).slice(1,4);
+  return (a[0]+a[1]+a[2])/3; }
+function recordSolve(moves,time,isDaily){
+  if(recordBlocked||!isFinite(time)||time<=0) return false;
+  const rec={t:Math.round(time*100)/100,m:Math.max(0,moves|0),ts:Date.now(),face:facelets(play.state).join('')};
+  stats.last.push(rec); while(stats.last.length>20) stats.last.shift();
+  stats.solves++;
+  let pb=false;
+  if(!stats.best||rec.t<stats.best.t||(rec.t===stats.best.t&&rec.m<stats.best.m)){ stats.best={t:rec.t,m:rec.m}; pb=true; }
+  if(isDaily&&challenge.key&&(!stats.daily||stats.daily.date!==challenge.key||rec.t<stats.daily.t))
+    stats.daily={date:challenge.key,t:rec.t,m:rec.m};
+  statsSave(); return pb; }
+function dayKey(d){ d=d||new Date(); const p=function(n){ return (n<10?'0':'')+n; };
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+function seedNum(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
+function mulberry32(a){ return function(){ a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+function fmtSec(v){ return v.toFixed(2); }
+/* --- 转层音效：纯 WebAudio 合成转轴声「硬撞击 + 颗粒摩擦 + 落位共振」，按轴/方向/双层/双击变音色 --- */
+const SFX_AXIS_F = [392.00, 329.63, 261.63];   // ax 0:R/L 1:U/D 2:F/B 的基础音（G4 / E4 / C4）
+const SFX_GAIN = 62.0;  /* 离散咔嗒串校准：34 时 peak -22.3dBFS（真实 -17.3），提到 62 对齐真实电平 */
+function sfxCtx(){
+  let ctx=sfx.ctx;
+  try{ if(!ctx){ const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return null; ctx=sfx.ctx=new AC(); }
+    if(ctx.state==='suspended') ctx.resume();
+  }catch(_){ return null; }
+  return ctx;
+}
+function sfxNoiseBuf(ctx){
+  if(!sfx.noise){ const len=Math.max(1,Math.ceil(ctx.sampleRate*0.4));
+    const buf=ctx.createBuffer(1,len,ctx.sampleRate), data=buf.getChannelData(0);
+    for(let i=0;i<len;i++) data[i]=Math.random()*2-1; sfx.noise=buf; }
+  return sfx.noise;
+}
+function sfxBurst(dur, tau, ctx){
+  /* 指数衰减噪声：Hertz 接触的 0.2–1ms 激励脉冲（采样级包络，避免 GainNode 斜坡的爆音） */
+  const n=Math.max(1,Math.ceil(ctx.sampleRate*dur)), buf=ctx.createBuffer(1,n,ctx.sampleRate), d=buf.getChannelData(0);
+  const k=ctx.sampleRate*tau;
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*Math.exp(-i/k);
+  return buf;
+}
+function sfxRes(t, freq, q, decay, peak, ctx, ex){
+  /* 单模态谐振器：撞击后物体自由振铃，衰减快慢是材质的主要听感线索 */
+  const src=ctx.createBufferSource(), bp=ctx.createBiquadFilter(), g=ctx.createGain();
+  src.buffer=ex; bp.type='bandpass'; bp.frequency.value=freq; bp.Q.value=q;
+  g.gain.setValueAtTime(peak,t); g.gain.exponentialRampToValueAtTime(0.0001,t+decay);
+  src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+  src.start(t); src.stop(t+decay+0.02);
+}
+function sfxImpact(t, strength, bright, ctx){
+  /* 真实碰撞 = 宽带直接辐射 + 结构谐振。原高通瞬态把能量全留在高频、听着尖，
+   * 改为 1.4k 带通瞬态：保留清晰度但不带高频拖尾。 */
+  const src=ctx.createBufferSource(), bp=ctx.createBiquadFilter(), g=ctx.createGain();
+  src.buffer=sfxBurst(0.010,0.0018,ctx); bp.type='bandpass'; bp.Q.value=0.7; bp.frequency.value=1400;
+  g.gain.setValueAtTime(0.014*SFX_GAIN*strength,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.011);
+  src.connect(bp); bp.connect(g); g.connect(ctx.destination); src.start(t); src.stop(t+0.013);
+  /* 三峰增益按真实录音重配：1.4k 主峰 / 4.6k 次峰 / 12.5k 仅微量咬合感；
+   * Q 值同步降低，避免窄带共振把某个频点推尖。 */
+  const ex=sfxBurst(0.0008,0.0004,ctx);
+  sfxRes(t,1400,4,0.055,0.030*SFX_GAIN*strength,ctx,ex);
+  sfxRes(t,4600*bright,6,0.030,0.030*SFX_GAIN*strength,ctx,ex);
+  sfxRes(t,12500*bright,5,0.014,0.0025*SFX_GAIN*strength,ctx,ex);
+}
+function sfxSlide(t, dur, center, gain, ctx){
+  /* 真实录音的包络纹理：250ms 内 11 个局部峰、超过峰值 30% 的时间仅占 4%
+   * ——是「一串离散咔嗒」，不是连续摩擦铺底。旧版连续带通噪声 duty30=0.72，
+   * 听感就是「刷油漆」。这里改为一串 10–18ms 的短脉冲，事件之间留静音。 */
+  const n=8+((Math.random()*4)|0);
+  for(let i=0;i<n;i++){
+    const p=i/n;
+    const ct=t+dur*(0.04+0.88*p)*(0.88+Math.random()*0.24);
+    const blen=0.010+Math.random()*0.008;
+    /* 每个咔嗒 = 短带通噪声脉冲（主体）+ 一次轻谐振（体感）；强度有起伏但不铺底 */
+    const amp=gain*(0.7+Math.random()*0.9)*(0.6+0.4*Math.sin(Math.PI*p));
+    const src=ctx.createBufferSource(), bp=ctx.createBiquadFilter(), g=ctx.createGain();
+    src.buffer=sfxNoiseBuf(ctx); bp.type='bandpass'; bp.Q.value=1.2;
+    bp.frequency.value=center*(0.7+Math.random()*0.6);
+    g.gain.setValueAtTime(0.0001,ct);
+    g.gain.linearRampToValueAtTime(amp,ct+0.0012);
+    g.gain.exponentialRampToValueAtTime(0.0001,ct+blen);
+    src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+    src.start(ct); src.stop(ct+blen+0.01);
+    if(i%2===0){
+      const ex=sfxBurst(0.002,0.0006,ctx);
+      sfxRes(ct,900+Math.random()*600,3,0.012,amp*0.55,ctx,ex);
+    }
+  }
+}
+function sfxSnap(t, strength, pitch, ctx){
+  /* 到位后 3–8ms 的磁吸 / 卡角过位：带通噪声 + 下坠短谐振，频段下移避免尖刺 */
+  const src=ctx.createBufferSource(), bp=ctx.createBiquadFilter(), g=ctx.createGain();
+  src.buffer=sfxBurst(0.004,0.0012,ctx); bp.type='bandpass'; bp.Q.value=0.9; bp.frequency.value=1800;
+  g.gain.setValueAtTime(0.012*SFX_GAIN*strength,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.008);
+  src.connect(bp); bp.connect(g); g.connect(ctx.destination); src.start(t); src.stop(t+0.01);
+  const o=ctx.createOscillator(), g2=ctx.createGain();
+  o.type='triangle'; o.frequency.setValueAtTime(1800*pitch,t);
+  o.frequency.exponentialRampToValueAtTime(1200*pitch,t+0.006);
+  g2.gain.setValueAtTime(0.006*SFX_GAIN*strength,t); g2.gain.exponentialRampToValueAtTime(0.0001,t+0.012);
+  o.connect(g2); g2.connect(ctx.destination); o.start(t); o.stop(t+0.02);
+}
+function sfxTurn(mv){
+  if(!sfx.on||!userActivated||QP.get('test')==='1'||!mv) return;
+  const ctx=sfxCtx(); if(!ctx) return;
+  const t=ctx.currentTime+0.002;
+  const mid=mv.ly===0, dir=mv.dr>0?1:-1, two=mv.q===2;
+  /* 每次转动整体抖动 ±8–12%：固定参数连播两下立刻听出「电子游戏」 */
+  const dur=(two?0.34:0.30)*(0.92+Math.random()*0.16);
+  const st=0.9+Math.random()*0.2;
+  const bright=(mid?0.90:1)*(1+(SFX_AXIS_F[mv.ax]/330-1)*0.25)*(1+(Math.random()-0.5)*0.12);  /* 轴差异只作 ±6% 微调，不再整体推高 19% */
+  const now=performance.now();
+  sfx.combo=(sfx.lastTurn&&now-sfx.lastTurn<420)?Math.min(sfx.combo+1,6):0; sfx.lastTurn=now;
+  const k=1+sfx.combo*0.02;
+  sfxImpact(t,0.45*st*k,bright*k,ctx);                                                  // ① 起转冲击（弱）
+  const center=(mid?1800:2400)*(dir>0?1:0.92)*(0.92+Math.random()*0.16);  /* 摩擦粗糙层中心从 3.4k 降到 2.4k */
+  sfxSlide(t+0.008,dur*0.92,center,(0.007+(mid?0.001:0.002))*SFX_GAIN*k,ctx);           // ② 摩擦（持续主角 + 过位小峰串）
+  const land=t+dur*0.85;
+  sfxImpact(land,1.0*st*k,bright*k,ctx);                                                // ③ 到位冲击（最响）
+  sfxSnap(land+0.003+Math.random()*0.005,0.6*st*k,1+(Math.random()-0.5)*0.12,ctx);      // ④ 磁吸卡扣
+}
+function sfxPlay(kind){
+  if(!sfx.on||!userActivated||QP.get('test')==='1') return;
+  const ctx=sfxCtx(); if(!ctx) return;
+  try{ const t=ctx.currentTime;
+    if(kind==='win'){ [523.25,659.25,783.99].forEach(function(f,i){
+        const o=ctx.createOscillator(),g=ctx.createGain(); o.type='sine'; o.frequency.value=f;
+        g.gain.setValueAtTime(0,t+i*0.10); g.gain.linearRampToValueAtTime(0.11,t+i*0.10+0.02);
+        g.gain.exponentialRampToValueAtTime(0.001,t+i*0.10+0.30); o.connect(g); g.connect(ctx.destination);
+        o.start(t+i*0.10); o.stop(t+i*0.10+0.32); }); return; }
+    if(kind==='fail'){ const o=ctx.createOscillator(),g=ctx.createGain(); o.type='sawtooth'; o.frequency.value=190;
+      o.frequency.linearRampToValueAtTime(120,t+0.24); g.gain.setValueAtTime(0.09,t);
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.26); o.connect(g); g.connect(ctx.destination);
+      o.start(t); o.stop(t+0.28); return; }
+    const o=ctx.createOscillator(),g=ctx.createGain(); o.type='triangle'; o.frequency.value=540;
+    o.frequency.linearRampToValueAtTime(380,t+0.055); g.gain.setValueAtTime(0.10,t);
+    g.gain.exponentialRampToValueAtTime(0.001,t+0.07); o.connect(g); g.connect(ctx.destination);
+    o.start(t); o.stop(t+0.08);
+  }catch(_){ } }
+function buzz(p){ if(!userActivated||QP.get('test')==='1') return; if(navigator.vibrate){ try{ navigator.vibrate(p); }catch(_){ } } }
+function setSfx(on){ sfx.on=!!on; try{ localStorage.setItem('orbitcube.sfx',sfx.on?'1':'0'); }catch(_){ }
+  showToast(sfx.on?'音效/震动已开':'音效/震动已关'); if(sfx.on) sfxTurn(parseMove('R')); }   /* 开关键直接播一次转层音，作为可听反馈 */
+
 function elapsedSec(){ return play.tRunning ? play.tElapsed+(performance.now()-play.tStart)/1000 : play.tElapsed; }
 function startTimer(){ if(play.tRunning) return; play.tElapsed=0; play.tStart=performance.now(); play.tRunning=true; play.roundActive=true; }
 function stopTimer(){ play.tElapsed=elapsedSec(); play.tRunning=false; }
@@ -389,22 +557,38 @@ function resetTimer(){ play.tElapsed=0; play.tStart=0; play.tRunning=false; }
 function endRound(){ stopTimer(); play.roundActive=false; play.review=play.scramble.concat(play.history); play.reviewIndex=play.review.length;
   play.history=[]; play.scramble=[]; play.scrambleText=''; }
 function playAt(dt){
-  if(!play.anim && play.queue.length){ const mv=play.queue.shift();
-    const before=facelets(play.state); const after=facelets(applyMove(cloneState(play.state),mv));
-    const ph=pairHops(before,after); play.anim={mv:mv, prog:0, before:before, after:after, hops:ph.hops, left:ph.left, arrived:ph.arrived}; }
-  if(play.anim){ play.anim.prog += dt/(play.batch?0.10:0.3);
-    if(play.anim.prog>=1){ const done=play.anim; applyMove(play.state, done.mv);
-      if(done.mv.undo){
-        if(done.mv.undoIndex!==undefined && play.history[done.mv.undoIndex]===done.mv.undoTok) play.history.splice(done.mv.undoIndex,1);
-        else { const at=play.history.lastIndexOf(done.mv.undoTok); if(at>=0) play.history.splice(at,1); }
-        play.moves=Math.max(0,play.moves-1);
-      } else if(done.mv.review){
-        play.reviewIndex=clamp(play.reviewIndex+(done.mv.reviewDir||1),0,play.review.length);
-      } else if(!play.batch) play.moves++;
-      play.anim=null;
-      if(!play.batch && play.roundActive && isSolved(facelets(play.state))){ stopTimer();
-        const n=play.moves, t=play.tElapsed; endRound();
-        showToast('已还原 · '+n+' 步 · '+t.toFixed(2)+'s'); } } }
+  /* 低帧率不再慢放：把一帧的 dt 一次性喂完，允许同一帧内连续收口多个排队转层（上限 8 步防死循环）。
+   * 旧实现每帧只推进一个 anim，dt 又被钳到 50ms，低端机上队列会越拖越长。 */
+  let left=dt;
+  for(let guard=0; guard<8 && left>1e-4; guard++){
+    if(!play.anim && play.queue.length){ const mv=play.queue.shift();
+      const before=facelets(play.state); const after=facelets(applyMove(cloneState(play.state),mv));
+      const ph=pairHops(before,after); play.anim={mv:mv, prog:0, before:before, after:after, hops:ph.hops, left:ph.left, arrived:ph.arrived};
+      if(!play.batch&&!mv.silent&&!mv.review) sfxTurn(mv); }   /* 起转即排程，落位音随 0.3s 动画包络同步 */
+    if(!play.anim) break;
+    const dur=play.batch?0.10:0.3, need=(1-play.anim.prog)*dur;
+    if(left<need){ play.anim.prog += left/dur; break; }
+    left -= need; play.anim.prog=1;
+    const done=play.anim; applyMove(play.state, done.mv);
+    if(done.mv.undo){
+      if(done.mv.undoIndex!==undefined && play.history[done.mv.undoIndex]===done.mv.undoTok) play.history.splice(done.mv.undoIndex,1);
+      else { const at=play.history.lastIndexOf(done.mv.undoTok); if(at>=0) play.history.splice(at,1); }
+      play.moves=Math.max(0,play.moves-1);
+    } else if(done.mv.review){
+      play.reviewIndex=clamp(play.reviewIndex+(done.mv.reviewDir||1),0,play.review.length);
+    } else if(!play.batch && !done.mv.silent) play.moves++;
+    play.anim=null;
+    if(!play.batch&&!done.mv.silent&&!done.mv.review) buzz(8);   /* 转层音效已在起转时排程，收口只留震动 */
+    if(challenge.active&&!play.batch&&play.moves>challenge.limit){
+      challenge.active=false; challenge.failed=true; stopTimer(); play.roundActive=false;
+      showToast('挑战失败 · 超过 '+challenge.limit+' 步',3000); sfxPlay('fail'); break; }
+    if(!play.batch && play.roundActive && isSolved(facelets(play.state))){ stopTimer();
+      const n=play.moves, t=play.tElapsed, wasChallenge=challenge.active, pb=recordSolve(n,t,wasChallenge);
+      if(wasChallenge){ challenge.active=false; challenge.failed=false; }
+      endRound();
+      showToast('已还原 · '+n+' 步 · '+t.toFixed(2)+'s'+(pb?' · 新纪录':'')+(wasChallenge?' · 挑战完成':''),wasChallenge?3200:2200);
+      sfxPlay('win'); buzz([30,40,30]); break; }
+  }
   if(play.batch && !play.reviewActive && !play.anim && !play.queue.length){ const b=play.batch; play.batch=null;
     if(b==='scramble') startTimer();
     else if(b==='solve'){ play.moves=0; endRound(); resetTimer(); showToast('已自动复原 · 可继续练习'); } }
@@ -453,6 +637,10 @@ let HS=1;
 const hudPx = n => Math.ceil(n*HS);
 let mode='demo', t0=performance.now(), seekT=null, last=performance.now(), hintHidden=false, dpr=1, scl=1, ox=0, oy=0;
 const QP = new URLSearchParams(location.search);
+/* 真实用户手势后才允许震动/创建音频上下文：Chrome 对无手势的 vibrate 会记 intervention error，
+ * 证据帧与 ?test=1 不应因此变脏；合成事件（isTrusted=false）不算激活。 */
+addEventListener('pointerdown',function(e){ if(e.isTrusted) userActivated=true; },true);
+addEventListener('keydown',function(e){ if(e.isTrusted) userActivated=true; },true);
 const qpT = QP.get('t');
 if(qpT!==null && !isNaN(parseFloat(qpT))) seekT = parseFloat(qpT);
 const qpPlay = QP.get('play');
@@ -501,7 +689,7 @@ function partInv(name,X,Y){ const t=partOf(name), o=partOrigin(name); return [(X
 function withPart(c2,name,fn){ const t=partOf(name), o=partOrigin(name);
   c2.save(); c2.translate(t.tx,t.ty); c2.scale(t.s,t.s); c2.translate(-o.x,-o.y); fn(); c2.restore(); }
 addEventListener('resize',resize); resize();
-function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now;
+function frame(now){ const dt=Math.min(0.25,(now-last)/1000); last=now;
   let d;
   if(mode==='demo'){ const t = seekT!==null ? seekT : ((now-t0)/1000)%T.end; d=demoAt(t);
     if(qpT===null){ const PH={INTRO_CUBE:'入场',DRAW_RINGS:'描圆',FLY_IN:'飞入',SOLVING:'复原',HOLD_SPIN:'视角秀',FLY_OUT:'飞回',ERASE_RINGS:'擦除',FADE_OUT:'淡出',BLACK:'黑场'};
@@ -519,17 +707,20 @@ function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now;
   syncField();
   requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
-function setHint(){ if(mode==='play'){ const s='左：拖层/点击面 · 右：拧色团=转面、拖灰环=中层 · 空白拖拽视角 · 键盘 U D L R F B M E S +Shift · P 工具 · Z 撤销 · 空格演示 · T 教程 · A 音乐 · H 隐藏';
+function setHint(){ if(mode==='play'){ const s='左：拖层/点击面 · 右：拧色团=转面、拖灰环=中层 · 空白拖拽视角 · 键盘 U D L R F B M E S +Shift · P 工具 · Z 撤销 · 空格演示 · T 教程 · A 音乐 · V 音效 · ? 帮助 · H 隐藏';
     if(hint.textContent!==s) hint.textContent = s; }
   hint.classList.toggle('on', !hintHidden && mode==='play' && !tut.active && ui.shown); }
 setHint();
 addEventListener('keydown', e => {
   if(document.activeElement===fx){ if(e.key==='Enter'){ runFormula(); fx.blur(); } else if(e.key==='Escape'){ fx.blur(); } return; }
+  if(helpEl){ if(e.key==='Escape') closeHelp(); return; }
   if(e.key==='t'||e.key==='T'){ if(tut.active) tutClose(); else tutOpen(0); return; }
   if(e.key==='Escape'&&tut.active){ tutClose(); return; }
+  if(e.key==='?'||(e.key==='/'&&e.shiftKey)){ showHelp(); return; }
   if(e.code==='Space'){ e.preventDefault();
     if(mode==='demo') enterPlay(); else { mode='demo'; play.ringDrag=null; t0=performance.now(); setHint(); } return; }
   if(e.key==='a'||e.key==='A'){ bgmToggle(); return; }
+  if(e.key==='v'||e.key==='V'){ setSfx(!sfx.on); return; }
   if(e.key==='h'||e.key==='H'){ hintHidden=!hintHidden; setHint(); return; }
   if(e.key==='p'||e.key==='P'){ if(mode==='play'){ setPanelOpen(!ui.open); showToast(ui.open?'工具面板已展开':'工具面板已收起'); } return; }
   if(e.key==='z'||e.key==='Z'){ if(mode==='play') undoMove(); return; }
@@ -537,8 +728,14 @@ addEventListener('keydown', e => {
   const k=e.key.toUpperCase();
   if(MOVES[k]) queueMove(parseMove(k+(e.shiftKey?"'":'')),'key');
 });
-function enterPlay(withTut){ play.state=cloneState(demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end).state);
-  play.anim=null; play.queue=[]; play.ringDrag=null; play.batch=null; play.moves=0;
+function enterPlay(withTut){
+  const d=demoAt(seekT!==null?seekT:((performance.now()-t0)/1000)%T.end);
+  play.state=cloneState(d.state); play.anim=null;
+  /* 演示正转到一半就接管时，把这一转的「进行中」姿态原样搬进 play，继续转完再收口；
+   * 旧实现直接取上一已提交态，会把转了一半的层瞬间倒回起点（C-07）。silent 避免计进玩家步数。 */
+  if(d.turn) play.anim={mv:Object.assign({},d.turn.mv,{silent:true}), prog:unEaseIO(d.turn.prog),
+    before:d.turn.before, after:d.turn.after, hops:d.turn.hops, left:d.turn.left, arrived:d.turn.arrived};
+  play.queue=[]; play.ringDrag=null; play.batch=null; play.moves=0;
   play.history=[]; play.scramble=[]; play.scrambleText=''; play.review=[]; play.reviewIndex=0; play.reviewActive=false; resetTimer();
   mode='play'; setHint(); tapHintHide(true);
   if(withTut!==false && !tut.seen && qpT===null){ tutOpen(0); } }
@@ -574,6 +771,10 @@ function dragMove(hit, sx, sy){ const CELL=EDGE/3;
     const s=sv[0]*sx+sv[1]*sy; if(s>bs){bs=s;best=dr;} }
   return best===null?null:{ax, ly, dr:best, q:1}; }
 let drag=null;
+let helpEl=null, helpKey=null;
+/* 触屏双指捏合：单指仍走原来的拖层/拖视角，第二指落下时接管为缩放。 */
+const pointers=new Map();
+let pinch=null;
 function dialGeom(g){ if(g.kind==='face'){ const c=CLUSTERS[g.i]; return {cx:c[0], cy:c[1], r:48}; }
   const r=RINGS[g.i]; return {cx:r.cx, cy:r.cy, r:r.r}; }
 function pickCluster(x,y){ for(let f=0;f<6;f++) if(Math.hypot(x-CLUSTERS[f][0], y-CLUSTERS[f][1])<CLUSTER_R) return f; return -1; }
@@ -583,6 +784,13 @@ cv.addEventListener('pointerdown', e => { const p=designPt(e); const dp=partInv(
   /* HUD 命中优先：面板/状态条内的手势不穿透到魔方，避免竞品「在下半屏滑动误转层」的问题 */
   if(mode==='play'&&ui.shown&&uiHitLayer(p[0],p[1])) return;
   if(mode==='demo') enterPlay();
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size>=2){
+    if(!pinch){ const pts=Array.from(pointers.values());
+      pinch={d:Math.max(1,Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y)),z:ui.zoom}; }
+    drag=null; play.ringDrag=null; ui.sliderDrag=false; ui.scrollDrag=false;
+    try{ cv.setPointerCapture(e.pointerId); }catch(_){ }
+    return; }
   const fi=pickCluster(dp[0],dp[1]); const ri=fi<0?pickRing(dp[0],dp[1]):-1;
   if(fi>=0||ri>=0){ const g = fi>=0?{kind:'face',i:fi}:{kind:'ring',i:ri}; const c=dialGeom(g);
     const a0=Math.atan2(dp[1]-c.cy,dp[0]-c.cx);
@@ -593,6 +801,11 @@ cv.addEventListener('pointerdown', e => { const p=designPt(e); const dp=partInv(
                : {kind:'view', x:e.clientX, y:e.clientY}; }
   try{ cv.setPointerCapture(e.pointerId); }catch(_){ } });
 cv.addEventListener('pointermove', e => { const p=designPt(e); const dp=partInv('diag',p[0],p[1]), cp=partInv('cube',p[0],p[1]);
+  if(pointers.has(e.pointerId)) pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&pointers.size>=2){
+    const pts=Array.from(pointers.values());
+    const d=Math.max(1,Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y));
+    setZoom(pinch.z*(d/pinch.d)); return; }
   if(ui.sliderDrag){ setExplodeAt(p[0]); return; }
   if(ui.scrollDrag){ ui.scroll=clamp(ui.scrollDrag.base-(p[1]-ui.scrollDrag.y),0,ui.scrollMax||0); return; }
   if(!drag){ if(mode==='play'){ const fi=pickCluster(dp[0],dp[1]); const ri=fi<0?pickRing(dp[0],dp[1]):-1;
@@ -608,6 +821,8 @@ cv.addEventListener('pointermove', e => { const p=designPt(e); const dp=partInv(
     const mv=dragMove(drag.hit, dx, dy); if(mv) queueMove(mv,'cube'); drag.done=true; }
   drag.x=e.clientX; drag.y=e.clientY; });
 cv.addEventListener('pointerup', e => { if(ui.sliderDrag){ ui.sliderDrag=false; return; }
+  pointers.delete(e.pointerId);
+  if(pinch){ if(pointers.size<2){ pinch=null; drag=null; play.ringDrag=null; } return; }
   if(ui.scrollDrag){ ui.scrollDrag=false; return; } if(!drag) return;
   if(drag.kind==='dial'){ const n=Math.round(drag.acc/(Math.PI/2));
     if(n!==0){ const tok = drag.dial.kind==='face'? FACES[drag.dial.i] : RING_MOVE[drag.dial.i];
@@ -618,9 +833,9 @@ cv.addEventListener('pointerup', e => { if(ui.sliderDrag){ ui.sliderDrag=false; 
   drag=null; });
 /* 触屏手势被系统抢占（来电、通知、多指缩放）时，浏览器只给 pointercancel；
  * 不清理会把 drag / ringDrag 留在半途，画面上一直挂着旋钮弧或灰环高亮。 */
-function cancelPointer(){ drag=null; play.ringDrag=null; ui.sliderDrag=false; ui.scrollDrag=false; }
+function cancelPointer(){ drag=null; play.ringDrag=null; ui.sliderDrag=false; ui.scrollDrag=false; pointers.clear(); pinch=null; }
 cv.addEventListener('pointercancel', cancelPointer);
-cv.addEventListener('lostpointercapture', function(){ if(drag){ drag=null; play.ringDrag=null; } });
+cv.addEventListener('lostpointercapture', function(){ if(drag){ drag=null; play.ringDrag=null; } if(pinch){ pinch=null; pointers.clear(); } });
 cv.addEventListener('wheel', function(e){ if(mode!=='play'||!ui.shown||tut.active) return; e.preventDefault();
   const wx=(e.clientX-ox)/scl, wy=(e.clientY-oy)/scl, p=ui.panel;
   if(ui.open&&ui.scrollMax>0&&p&&wx>=p.x&&wx<=p.x+p.w&&wy>=p.y&&wy<=p.y+p.h)
@@ -723,6 +938,93 @@ const NOTATION = [
   '右图：拧色团 = 转该面，拖灰环 = 转对应层'
 ];
 function showToast(msg,ms){ ui.toast=msg; ui.toastUntil=performance.now()+(ms||2200); }
+function dateStr(ts){ const d=new Date(ts||Date.now()), p=function(n){ return (n<10?'0':'')+n; };
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+/* 成绩卡：六面 3×3 色块 + 时间/步数，全屏展示由用户截图；不下载、不写剪贴板。
+ * 不依赖外部字体/图片，canvas 直接出图，符合单文件零依赖与小工具容器审计。 */
+function shareCard(){
+  const rec=stats.last.length?stats.last[stats.last.length-1]:null;
+  if(!rec){ showToast('先完成一局再分享'); return; }
+  const c=document.createElement('canvas'); c.width=1080; c.height=1350;
+  const g=c.getContext('2d');
+  g.fillStyle='#f7f2e6'; g.fillRect(0,0,1080,1350);
+  g.strokeStyle='#e4ddcd'; g.lineWidth=2;
+  for(const r of [300,220,150]){ g.beginPath(); g.arc(540,760,r,0,Math.PI*2); g.stroke(); }
+  g.fillStyle='#2b2b28'; g.font='700 64px sans-serif'; g.fillText('OrbitCube',80,130);
+  g.fillStyle='#8a8374'; g.font='600 28px sans-serif'; g.fillText('三阶魔方 × 九环轨道',82,176);
+  g.fillStyle='#2b2b28'; g.font='700 150px sans-serif'; g.fillText(fmtSec(rec.t)+'s',78,390);
+  g.fillStyle='#4a463f'; g.font='600 40px sans-serif'; g.fillText(rec.m+' 步 · '+dateStr(rec.ts),82,470);
+  if(stats.best&&rec.t===stats.best.t&&rec.m===stats.best.m){
+    g.fillStyle='#2e7d5b'; g.font='700 26px sans-serif'; g.fillText('PERSONAL BEST',82,218); }
+  const fl=(rec.face&&rec.face.length===54)?rec.face.split(''):facelets(play.state), keys=['U','R','F','D','L','B'], cell=46, gap=14, fw=cell*3;
+  const total=6*fw+5*gap; let fx=(1080-total)/2; const fy=650;
+  for(let k=0;k<6;k++){
+    const base=k*9;
+    for(let rr=0;rr<3;rr++) for(let cc=0;cc<3;cc++){
+      const x=fx+cc*cell, y=fy+rr*cell, key=fl[base+rr*3+cc];
+      g.fillStyle=COLORS[key]||'#fff'; g.fillRect(x,y,cell,cell);
+      g.strokeStyle='#2b2b28'; g.lineWidth=1.5; g.strokeRect(x,y,cell,cell);
+      if(key==='D'){ g.strokeStyle='#d8d2c4'; g.strokeRect(x+3,y+3,cell-6,cell-6); } }
+    g.fillStyle='#8a8374'; g.font='600 22px sans-serif'; g.textAlign='center';
+    g.fillText(keys[k],fx+fw/2,fy+fw+30); g.textAlign='left';
+    fx+=fw+gap; }
+  g.fillStyle='#8a8374'; g.font='600 26px sans-serif';
+  g.fillText('OrbitCube · 零依赖单页魔方复刻',80,1240);
+  g.fillStyle='#b0a89a'; g.font='500 22px sans-serif';
+  g.fillText('orbitcube · ReSerendipity',80,1280);
+  const old=document.getElementById('shareCardOverlay'); if(old&&old.parentNode) old.parentNode.removeChild(old);
+  const ov=document.createElement('div'); ov.id='shareCardOverlay';
+  ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:30000;background:rgba(8,10,14,.86);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;';
+  const s=Math.min(1,(innerWidth*0.88)/1080,(innerHeight*0.78)/1350);
+  c.style.width=Math.round(1080*s)+'px'; c.style.height=Math.round(1350*s)+'px';
+  c.style.borderRadius='14px'; c.style.boxShadow='0 24px 80px rgba(0,0,0,.55)';
+  const tip=document.createElement('div'); tip.textContent='截图保存 · 点击任意处关闭';
+  tip.style.cssText='margin-top:14px;color:#e8e2d4;font:600 14px/1.4 sans-serif;letter-spacing:.04em;';
+  ov.appendChild(c); ov.appendChild(tip);
+  const onKey=function(e){ if(e.key==='Escape') close(); };
+  const close=function(){ ov.removeEventListener('pointerdown',close); document.removeEventListener('keydown',onKey); if(ov.parentNode) ov.parentNode.removeChild(ov); };
+  ov.addEventListener('pointerdown',close); document.addEventListener('keydown',onKey);
+  document.body.appendChild(ov); showToast('成绩卡已生成 · 截图保存',3000);
+}
+/* 帮助：DOM 说明层，不依赖外部资源；Esc / 关闭按钮 / 点遮罩退出。 */
+function closeHelp(){
+  if(!helpEl) return;
+  if(helpEl.parentNode) helpEl.parentNode.removeChild(helpEl);
+  if(helpKey) document.removeEventListener('keydown',helpKey);
+  helpEl=null; helpKey=null;
+}
+function showHelp(){
+  if(tut.active) tutClose();
+  closeHelp();
+  const ov=document.createElement('div'); ov.id='orbitcubeHelp';
+  ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:31000;background:rgba(8,10,14,.84);overflow-y:auto;padding:18px;-webkit-overflow-scrolling:touch;';
+  const card=document.createElement('div');
+  card.style.cssText='position:relative;max-width:560px;margin:12px auto 28px;background:#f7f2e6;color:#2b2b28;border-radius:16px;padding:22px 20px;box-shadow:0 24px 80px rgba(0,0,0,.55);font:500 15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;';
+  card.innerHTML='<h2 style="margin:0 0 4px;font-size:24px;line-height:1.25;">OrbitCube 操作帮助</h2>'+
+    '<p style="margin:0 0 14px;color:#8a8374;font-size:13px;">第一次玩，先看这五件事；其他可以边玩边试。</p>'+
+    '<h3 style="margin:14px 0 4px;font-size:16px;">1. 左图与右图</h3>'+
+    '<p style="margin:0;">左图是魔方本体，右图是 54 个贴纸的状态图。两边始终同步；点右图色团或拖灰环，左图会跟着转。</p>'+
+    '<h3 style="margin:14px 0 4px;font-size:16px;">2. 转魔方</h3>'+
+    '<p style="margin:0;">左图：按住某一层横向或纵向拖，或点一下某个面转 90°。右图：拧色团 = 转面，拖灰环 = 转中层。</p>'+
+    '<h3 style="margin:14px 0 4px;font-size:16px;">3. 观察视角</h3>'+
+    '<p style="margin:0;"><b>拖魔方本体是转层，不是转视角。</b>在空白处按住拖动：桌面用鼠标左键，手机用单指。左右可 360°，上下有俯仰限位。手机双指捏合缩放；桌面滚轮缩放，也可用「视图」页的缩放按钮。</p>'+
+    '<h3 style="margin:14px 0 4px;font-size:16px;">4. 常用快捷键</h3>'+
+    '<p style="margin:0;">P 工具面板 · T 五步教程 · Z 撤销 · V 音效/震动 · A 音乐 · H 隐藏提示 · ? 打开本帮助 · 空格 演示/接管</p>'+
+    '<h3 style="margin:14px 0 4px;font-size:16px;">5. 计时、打乱与挑战</h3>'+
+    '<p style="margin:0;">打乱动画结束后开始计时，复原即停。打乱步数可选 10/20/30/50（默认 20）；每日挑战固定 20 步、40 步内还原，禁撤销/自动还原/公式。成绩只存本机，不上传。</p>'+
+    '<p style="margin:16px 0 0;color:#8a8374;font-size:13px;">提示：先按 T 看 5 步教程；随时按 ? 回到本页。</p>';
+  const x=document.createElement('button'); x.type='button'; x.textContent='×'; x.setAttribute('aria-label','关闭帮助');
+  x.style.cssText='position:absolute;top:8px;right:10px;width:32px;height:32px;border:0;border-radius:50%;background:#e9e2d3;color:#4a463f;font:600 22px/1 sans-serif;cursor:pointer;';
+  x.addEventListener('click',closeHelp); card.appendChild(x);
+  const btn=document.createElement('button'); btn.type='button'; btn.textContent='关闭帮助';
+  btn.style.cssText='display:block;margin:18px auto 0;padding:10px 24px;border:0;border-radius:999px;background:#2b2b28;color:#f7f2e6;font:600 15px sans-serif;cursor:pointer;';
+  btn.addEventListener('click',closeHelp);
+  card.appendChild(btn); ov.appendChild(card);
+  ov.addEventListener('pointerdown',function(e){ if(e.target===ov) closeHelp(); });
+  helpKey=function(e){ if(e.key==='Escape') closeHelp(); };
+  document.addEventListener('keydown',helpKey);
+  document.body.appendChild(ov); helpEl=ov;
+}
 /* ===== 09 · D5 首屏「点按画面接管」一次性提示 =====
  * 演示优先不变：仅在 demo 态、3 秒后淡入一次；首次接管（点按/空格/T）后永久消失；
  * 5 秒内无操作自动淡出；pointer-events:none 保证不拦截画面手势；证据帧/?test=1 不显示。 */
@@ -779,34 +1081,50 @@ function queueMove(mv,src){
   const tok=moveToken(mv); if(tok) play.history.push(tok);
   if(!play.roundActive){ play.review=[]; play.reviewIndex=0; startTimer(); }
   return true; }
-/* 打乱步数单一来源：文案、断言、还原队列上限全部由此派生，不得再写死数字 */
+/* 打乱步数：默认与每日挑战固定 20；普通打乱可在 10/20/30/50 中选。 */
 const SCRAMBLE_N = 20;
+const SCRAMBLE_CHOICES = [10,20,30,50];
+let scrambleN = SCRAMBLE_N;
 function scrambleToastText(n){ return '已打乱 · '+n+' 步 · 可点「还原」自动复原'; }
-function scrambleHintText(){ return '点击「打乱」生成 '+SCRAMBLE_N+' 步随机公式'; }
-function randomScramble(n){ const faces=['U','D','L','R','F','B'], suf=['',"'",'2'], out=[];
+function scrambleHintText(){ return '点击「打乱」生成 '+scrambleN+' 步随机公式'; }
+function randomScramble(n, rnd){ rnd=rnd||Math.random; const faces=['U','D','L','R','F','B'], suf=['',"'",'2'], out=[];
   let lastAxis=-1;
   for(let i=0;i<n;i++){ let f,ax;
-    do { f=faces[(Math.random()*6)|0]; ax=(f==='U'||f==='D')?1:(f==='L'||f==='R')?0:2; } while(ax===lastAxis);
-    lastAxis=ax; out.push(f+suf[(Math.random()*3)|0]); }
+    do { f=faces[(rnd()*6)|0]; ax=(f==='U'||f==='D')?1:(f==='L'||f==='R')?0:2; } while(ax===lastAxis);
+    lastAxis=ax; out.push(f+suf[(rnd()*3)|0]); }
   return out; }
-function doScramble(){ if(guardExplode()) return;
-  const toks=randomScramble(SCRAMBLE_N);
-  play.state=makeCubies(); play.anim=null; play.queue=toks.map(parseMove);
-  play.history=[]; play.scramble=toks.slice(); play.scrambleText=toks.join(' '); play.solveText='';
+function seededScramble(n, seed){ return randomScramble(n, mulberry32(seedNum(seed))); }
+function doScramble(toks, isChallenge){ if(guardExplode()) return;
+  const seq = toks && toks.length ? toks.slice() : randomScramble(scrambleN);
+  challenge.active=false; challenge.failed=false; challenge.key='';
+  play.state=makeCubies(); play.anim=null; play.queue=seq.map(parseMove);
+  play.history=[]; play.scramble=seq.slice(); play.scrambleText=seq.join(' '); play.solveText='';
   play.review=[]; play.reviewIndex=0; play.reviewActive=false;
   play.moves=0; resetTimer(); play.roundActive=false; play.batch='scramble';
-  showToast(scrambleToastText(toks.length)); }
+  if(isChallenge){ challenge.active=true; challenge.key=dayKey(); challenge.limit=40;
+    showToast('每日挑战 · '+challenge.key+' · '+challenge.limit+' 步内还原 · 禁撤销/自动还原',3600); }
+  else showToast(scrambleToastText(seq.length)); }
+function startChallenge(){
+  if(tut.active){ showToast('先关掉教程再挑战'); return; }
+  if(play.batch||play.anim||play.queue.length){ showToast('先等当前操作完成'); return; }
+  doScramble(seededScramble(SCRAMBLE_N,'orbitcube:'+dayKey()), true); }
+function cancelChallenge(){ if(!challenge.active) return;
+  challenge.active=false; challenge.failed=false; stopTimer(); play.roundActive=false;
+  showToast('已放弃挑战 · 可继续自由练习'); }
 function doReset(){ if(guardExplode()) return;
+  challenge.active=false; challenge.failed=false; challenge.key='';
   const st=makeCubies(); for(let i=0;i<play.scramble.length;i++) applyMove(st,parseMove(play.scramble[i]));
   play.state=st; play.anim=null; play.queue=[]; play.batch=null; play.history=[]; play.solveText='';
   play.review=[]; play.reviewIndex=0; play.reviewActive=false;
   play.moves=0; resetTimer(); play.roundActive=false; showToast(play.scramble.length?'已回到本局打乱起点':'已回到复原态'); }
 function toSolved(){ if(guardExplode()) return;
+  challenge.active=false; challenge.failed=false; challenge.key='';
   play.state=makeCubies(); play.anim=null; play.queue=[]; play.batch=null;
   play.history=[]; play.scramble=[]; play.scrambleText=''; play.solveText=''; play.review=[]; play.reviewIndex=0; play.reviewActive=false;
   play.moves=0; resetTimer(); play.roundActive=false;
   showToast('已复原 · 可点「打乱」开始新一局'); }
 function doSolve(){ if(guardExplode()) return;
+  if(challenge.active){ showToast('挑战中不可自动还原'); return; }
   if(play.batch){ showToast('正在打乱/还原，稍候'); return; }
   /* 复原 = 回放「打乱 + 用户全部操作」的逆序；接在在飞动画/待执行队列之后，不丢弃用户意图 */
   const all=play.scramble.concat(play.history);
@@ -818,6 +1136,7 @@ function doSolve(){ if(guardExplode()) return;
   play.queue=play.queue.concat(simp.map(parseMove)); play.batch='solve';
   showToast('正在自动复原 · '+simp.length+' 步'+(seq.length!==simp.length?'（已化简 '+seq.length+'→'+simp.length+'）':'')+' · 还原公式见「公式」页'); }
 function undoMove(){ if(guardExplode()||play.batch) return;
+  if(challenge.active){ showToast('挑战中不可撤销'); return; }
   if(!play.history.length){ showToast('没有可撤销的操作'); return; }
   const pending={};
   if(play.anim&&play.anim.mv.undo) pending[play.anim.mv.undoIndex]=true;
@@ -829,6 +1148,7 @@ function undoMove(){ if(guardExplode()||play.batch) return;
   const mv=parseMove(inv); mv.undo=true; mv.undoIndex=idx; mv.undoTok=tok;
   play.queue.push(mv); play.solveText=''; play.lastSource='undo'; showToast('撤销 '+tok); }
 function startReview(){ if(guardExplode()) return;
+  if(challenge.active){ showToast('挑战中不可回放'); return; }
   if(play.batch||play.anim||play.queue.length){ showToast('请先等待当前操作完成'); return; }
   const toks=play.review.length?play.review.slice():play.scramble.concat(play.history);
   if(!toks.length){ showToast('还没有可回放的步骤'); return; }
@@ -850,6 +1170,7 @@ function exitReview(){ if(!play.reviewActive) return;
 function runFormula(){ const raw=fx.value.replace(/^\s+|\s+$/g,'');
   if(!raw){ showToast('请先输入公式'); return; }
   if(guardExplode()) return;
+  if(challenge.active){ showToast('挑战中不可用公式'); return; }
   if(play.batch){ showToast('正在打乱/还原，稍候'); return; }
   const toks=raw.split(/[\s,]+/), norm=[];
   for(let i=0;i<toks.length;i++){
@@ -911,7 +1232,16 @@ function drawTabOps(c2,x,y,w){
   const bw=(w-24)/4, bh=42;
   const main=[['scramble','打乱'],['reset','复位'],['solve','还原'],['view','视角']];
   for(let i=0;i<4;i++) uiBtn(c2,main[i][0],main[i][1],x+i*(bw+8),yy,bw,bh,{});
-  yy+=bh+10;
+  yy+=bh+6;
+  /* 普通打乱步数选择；每日挑战固定 20，不跟随此选择。 */
+  uiText(c2,challenge.active?'挑战步数':'打乱步数',x,yy+25,13,MUTED);
+  const sw=(w-70-18)/4, sh=38;
+  const shownN=challenge.active?SCRAMBLE_N:scrambleN;
+  for(let i=0;i<SCRAMBLE_CHOICES.length;i++){
+    const n=SCRAMBLE_CHOICES[i];
+    uiBtn(c2,'sn',String(n),x+70+i*(sw+6),yy,sw,sh,{on:shownN===n,arg:n});
+  }
+  yy+=46;
   const bw2=(w-16)/3;
   const more=[['undo','撤销 Z'],['solved','复原'],['theme','主题']];
   for(let i=0;i<3;i++) uiBtn(c2,more[i][0],more[i][1],x+i*(bw2+8),yy,bw2,bh,{});
@@ -920,7 +1250,18 @@ function drawTabOps(c2,x,y,w){
   uiBtn(c2,'reviewPrev','上一步',x+bw+8,yy,bw,bh,{});
   uiBtn(c2,'reviewNext','下一步',x+2*(bw+8),yy,bw,bh,{});
   uiBtn(c2,'reviewExit','退出回放',x+3*(bw+8),yy,bw,bh,{});
-  yy+=bh+26;
+  yy+=bh+10;
+  const hw=(w-8)/2;
+  uiBtn(c2,'challenge',challenge.active?'放弃挑战':'每日挑战',x,yy,hw,bh,{on:challenge.active});
+  uiBtn(c2,'share','分享成绩卡',x+hw+8,yy,hw,bh,{});
+  yy+=bh+12;
+  const today=dayKey(), daily=(stats.daily&&stats.daily.date===today)?stats.daily:null, a5=ao5Of(stats.last.map(function(r){ return r.t; }));
+  c2.beginPath(); rr(c2,x,yy,w,78,9); c2.fillStyle=CARD2; c2.fill();
+  c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
+  uiText(c2,'最佳 '+(stats.best?fmtSec(stats.best.t)+'s · '+stats.best.m+' 步':'—'),x+12,yy+24,14,TEXT2);
+  uiText(c2,'完成 '+stats.solves+' 局'+(a5!==null?' · ao5 '+fmtSec(a5)+'s':''),x+12,yy+46,13,MUTED);
+  uiText(c2,'今日挑战 '+(daily?fmtSec(daily.t)+'s · '+daily.m+' 步':'未完成')+(challenge.active?' · 进行中':(challenge.failed?' · 上次超步':'')),x+12,yy+66,12,MUTED);
+  yy+=98;
   uiText(c2,'层转动（点击 = 转 90°，带撇 = 逆向）',x,yy,14,MUTED); yy+=12;
   const kw=(w-24)/4,kh=46;
   for(let i=0;i<12;i++){ const tok=TURN_KEYS[i];
@@ -983,6 +1324,8 @@ function drawTabView(c2,x,y,w){
   uiBtn(c2,'themeDark','深色',x+tw+8,yy,tw,40,{on:ui.theme==='dark'});
   uiBtn(c2,'bgm',bgm.on?'音乐 开':'音乐 关',x+2*(tw+8),yy,tw,40,{on:bgm.on});
   yy+=60;
+  uiBtn(c2,'sfx',sfx.on?'音效/震动 开':'音效/震动 关',x,yy,w,38,{on:sfx.on});
+  yy+=50;
   uiText(c2,'缩放（滚轮或按钮）',x,yy,14,MUTED); yy+=12;
   uiBtn(c2,'zoomOut','－',x,yy,60,40,{});
   uiText(c2,(ui.zoom*100).toFixed(0)+'%',x+80,yy+26,16,TEXT2);
@@ -1017,11 +1360,13 @@ function drawHUD(c2,d){
   c2.beginPath(); rr(c2,barX,barY,barW,barH,12);
   c2.fillStyle=PANEL; c2.fill(); c2.lineWidth=1.5; c2.strokeStyle=CARD_LINE; c2.stroke();
   uiChip(c2,d.solved?'已还原':'未还原',barX+12,barY+10,96,32,d.solved?'#2e7d5b':'#c07a1e');
-  uiText(c2,d.review?('回放 '+d.review.index+'/'+d.review.total):('步数 '+play.moves),barX+120,barY+32,15,TEXT2);
+  uiText(c2,d.review?('回放 '+d.review.index+'/'+d.review.total):(challenge.active?('挑战 '+play.moves+'/'+challenge.limit):('步数 '+play.moves)),barX+120,barY+32,15,TEXT2);
   uiText(c2,'计时 '+d.timer.toFixed(2),barX+228,barY+32,15,TEXT2);
+  if(W>1000) uiText(c2,'PB '+(stats.best?fmtSec(stats.best.t)+'s':'—'),barX+barW-200,barY+32,13,MUTED,'right');
   if(W>900&&play.scrambleText){ const a=play.scrambleText.split(' ');
     const s=a.slice(0,12).join('  ')+(a.length>12?'  …':'');
-    uiText(c2,'打乱 '+s,barX+350,barY+32,13,MUTED); }
+    uiText(c2,(challenge.active?'挑战公式 ':'打乱 ')+s,barX+350,barY+32,13,MUTED); }
+  uiBtn(c2,'help','帮助',barX+barW-164,barY+9,52,34,{});
   uiBtn(c2,'toggle',ui.open?'收起':'工具',barX+barW-104,barY+9,92,34,{on:ui.open});
   c2.restore();
   if(!ui.open){ ui.panel=null; drawToast(c2); return; }
@@ -1085,10 +1430,17 @@ function uiHitLayer(x,y){
 function handleUI(id,arg){
   switch(id){
     case 'toggle': setPanelOpen(!ui.open); break;
+    case 'help': showHelp(); break;
     case 'tab': ui.tab=arg; ui.scroll=0; break;
     case 'close': setPanelOpen(false); break;
     case 'turn': queueMove(parseMove(arg),'panel'); break;
     case 'scramble': doScramble(); break;
+    case 'sn':
+      if(challenge.active){ showToast('每日挑战固定 20 步，结束再改'); break; }
+      if(SCRAMBLE_CHOICES.indexOf(+arg)>=0){ scrambleN=+arg; showToast('打乱步数 · '+scrambleN+' 步'); }
+      break;
+    case 'challenge': if(challenge.active) cancelChallenge(); else startChallenge(); break;
+    case 'share': shareCard(); break;
     case 'reset': doReset(); break;
     case 'solve': doSolve(); break;
     case 'view': resetView(); break;
@@ -1103,6 +1455,7 @@ function handleUI(id,arg){
     case 'themeLight': applyTheme('light'); break;
     case 'themeDark': applyTheme('dark'); break;
     case 'bgm': bgmToggle(); break;
+    case 'sfx': setSfx(!sfx.on); break;
     case 'zoomIn': setZoom(ui.zoom+0.1); break;
     case 'zoomOut': setZoom(ui.zoom-0.1); break;
     case 'zoomReset': setZoom(1); break;
@@ -1119,6 +1472,7 @@ function handleUI(id,arg){
 
 /* ================= 验收钩子 ================= */
 function selfTest(){
+  recordBlocked=true;   /* 自检里的“复原”不写本地成绩，避免 ?test=1 污染真实纪录 */
   /* 自检会走 tutClose→tutStore；先记下真实首启状态，结束时原样还原，避免 ?test=1 把「教程未看过」写成已看过 */
   let tutStored=null; try{ tutStored=localStorage.getItem('orbitcube.tut'); }catch(_){ tutStored=null; }
   const tutSeen0=tut.seen;
@@ -1205,9 +1559,10 @@ function selfTest(){
   r.inverseToken = inverseToken('U')==="U'" && inverseToken("R'")==='R' && inverseToken('F2')==='F2';
   doScramble();
   r.scrambleGenerated = play.scramble.length===SCRAMBLE_N && play.scrambleText.length>0 && play.batch==='scramble';
-  /* 步数单一来源：文案里的数字必须由 SCRAMBLE_N 派生，改 N 后文案不得再说旧数字 */
+  /* 步数单一来源：文案里的数字必须由当前 scrambleN 派生；挑战仍固定 SCRAMBLE_N */
   r.scrambleCountDerived = scrambleToastText(7).indexOf('7 步')>=0 &&
-    scrambleHintText().indexOf(String(SCRAMBLE_N))>=0 && play.scramble.length===SCRAMBLE_N;
+    scrambleHintText().indexOf(String(scrambleN))>=0 && play.scramble.length===scrambleN &&
+    SCRAMBLE_CHOICES.join('/')==='10/20/30/50' && randomScramble(10).length===10 && randomScramble(50).length===50;
   for(let k=0;k<400;k++) playAt(0.05);
   r.scrambleBatchDone = play.batch===null && play.moves===0 && !isSolved(facelets(play.state));
   r.timerAfterScramble = play.tRunning===true;
@@ -1298,6 +1653,11 @@ function selfTest(){
   r.hudButtons = ui.btns.length>=20 && !!ui.panel;
   const hb=ui.btns.filter(function(b){ return b.id==='scramble'; })[0];
   r.hudHit = !!hb && uiHitLayer(hb.x+4,hb.y+4)===true;
+  /* ===== 成绩 / 每日挑战 纯函数断言 ===== */
+  r.seedStable = seededScramble(20,'x').join(' ')===seededScramble(20,'x').join(' ');
+  r.seedDiff = seededScramble(20,'x').join(' ')!==seededScramble(20,'y').join(' ');
+  r.ao5Calc = ao5Of([10,11,12,13,14])===12;
+  r.dayKeyShape = /^\d{4}-\d{2}-\d{2}$/.test(dayKey());
   /* 复位到干净现场，避免影响后续取证帧 */
   play.state=makeCubies(); play.queue=[]; play.anim=null; play.batch=null; play.moves=0;
   play.history=[]; play.scramble=[]; play.scrambleText=''; play.review=[]; play.reviewIndex=0; play.reviewActive=false; resetTimer();
@@ -1305,6 +1665,7 @@ function selfTest(){
   tut.seen=tutSeen0;
   try{ if(tutStored===null) localStorage.removeItem('orbitcube.tut'); else localStorage.setItem('orbitcube.tut',tutStored); }catch(_){ }
   mode='demo';
+  recordBlocked=false;
   return r;
 }
 window.__orbit = {
@@ -1321,17 +1682,22 @@ window.__orbit = {
   tools(v){ ui.shown=true; mode='play'; setPanelOpen(v!==false); setHint(); },
   tab(i){ ui.tab=i; },
   scramble:doScramble, solve:doSolve, reset:doReset, toSolved:toSolved, undo:undoMove,
+  setScrambleN(n){ if(SCRAMBLE_CHOICES.indexOf(+n)>=0) scrambleN=+n; },
+  get scrambleN(){ return scrambleN; },
   review:startReview, reviewStep:reviewStep, reviewExit:exitReview,
   theme:applyTheme, explode(v){ ui.explode=clamp(v,0,1); }, zoom:setZoom,
   formula(s){ fx.value=s; runFormula(); },
   get hud(){ return {open:ui.open,tab:ui.tab,shown:ui.shown,theme:ui.theme,explode:ui.explode,
     zoom:ui.zoom,moves:play.moves,timer:elapsedSec(),history:play.history.slice(),
-    scramble:play.scrambleText,solveFormula:play.solveText,btns:ui.btns.length,
+    scramble:play.scrambleText,solveFormula:play.solveText,btns:ui.btns.length,scrambleN:scrambleN,
     contentH:ui.contentH,contentTab:ui.contentTab,scroll:ui.scroll,scrollMax:ui.scrollMax,panel:ui.panel,
     review:play.reviewActive?{index:play.reviewIndex,total:play.review.length}:null,reviewLen:play.review.length}; },
   tut:{ open:tutOpen, close:tutClose, go:tutGo, get active(){ return tut.active; }, get step(){ return tut.step; },
         get btns(){ return tut.btns.slice(); }, steps:TUT.length }
 };
+statsLoad();
+sfx.on=true;  /* 转层音效默认开；仅用户显式关闭（存 '0'）才静音，BGM 仍默认关 */
+try{ if(localStorage.getItem('orbitcube.sfx')==='0') sfx.on=false; }catch(_){ }
 if(new URLSearchParams(location.search).get('test')==='1'){
   document.title = 'TEST ' + JSON.stringify(selfTest());
 }
@@ -1355,6 +1721,8 @@ if(qpExplode!==null){ ui.explode=clamp(parseFloat(qpExplode)||0,0,1);
 if(qpScramble==='1'){ if(qpT===null&&qpPlay===null&&qpTut===null){ mode='play'; resetTimer(); setHint(); }
   doScramble(); play.anim=null; play.queue=[]; play.batch=null;
   for(let i=0;i<play.scramble.length;i++) applyMove(play.state,parseMove(play.scramble[i])); }
+/* 每日挑战证据/直接开局：固定日期种子 + 40 步上限 + 禁撤销/自动还原 */
+if(QP.get('challenge')==='1'){ mode='play'; ui.shown=true; startChallenge(); }
 /* 还原公式证据帧：真实走「打乱 → 两次转层 → 自动复原」，公式页落到已生成态（不注入假状态） */
 if(QP.get('solve')==='1'){ mode='play'; ui.shown=true; setPanelOpen(true); ui.tab=1;
   doScramble(); for(let k=0;k<400;k++) playAt(0.05);
